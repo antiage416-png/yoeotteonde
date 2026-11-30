@@ -5,7 +5,7 @@
     python manage.py collect_restaurants
     python manage.py collect_restaurants --radius 1500
 """
-import math
+
 import os
 import time
 
@@ -14,6 +14,7 @@ from django.core.management.base import BaseCommand, CommandError
 from dotenv import load_dotenv
 
 from restaurants.models import Restaurant
+from restaurants.geo import distance_m, meters_to_degrees
 
 API_URL = "https://dapi.kakao.com/v2/local/search/category.json"
 PAGE_SIZE = 15        # 한 페이지 최대 개수
@@ -25,23 +26,6 @@ SLEEP_SEC = 0.1       # 요청 사이 쉬는 시간 (서버 부담 줄이기)
 # 신촌역(2호선)
 SINCHON_LAT = 37.555134
 SINCHON_LON = 126.936893
-
-
-def meters_to_degrees(meters, lat):
-    """미터를 위도/경도 각도로 바꾸기 (위도에 따라 경도 1도의 길이가 달라짐)"""
-    d_lat = meters / 111_320
-    d_lon = meters / (111_320 * math.cos(math.radians(lat)))
-    return d_lat, d_lon
-
-
-def distance_m(lat1, lon1, lat2, lon2):
-    """두 좌표 사이 거리(m) - 하버사인 공식"""
-    r = 6_371_000
-    p1, p2 = math.radians(lat1), math.radians(lat2)
-    dp = p2 - p1
-    dl = math.radians(lon2 - lon1)
-    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
-    return 2 * r * math.asin(math.sqrt(a))
 
 
 def parse_category(category_name):

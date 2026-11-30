@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>요어떤데 - 점심 맛집</title>
+  <style>
+    body { font-family: "Malgun Gothic", sans-serif; max-width: 720px; margin: 0 auto; padding: 16px; color: #222; }
+    h1 { margin-bottom: 4px; }
+    .info { color: #666; font-size: 14px; margin-bottom: 16px; }
+    form { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+    select, button { padding: 6px 10px; font-size: 14px; }
+    ul { list-style: none; padding: 0; }
+    li { border-bottom: 1px solid #eee; padding: 10px 0; }
+    .name { font-weight: bold; }
+    .meta { color: #666; font-size: 13px; }
+    .walk { float: right; color: #1a73e8; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <h1>요어떤데</h1>
+  <p class="info">
+    점심 {{ lunch_min }}분 기준: 식사 {{ eat_min }}분 + 대기 {{ wait_min }}분을 빼면
+    편도 약 {{ one_way_min }}분, 직선거리 {{ max_distance }}m 안의 식당이에요.
+  </p>
+
+  <form method="get">
+    <select name="lunch">
+      <option value="50" {% if lunch_min == 50 %}selected{% endif %}>점심 50분</option>
+      <option value="60" {% if lunch_min == 60 %}selected{% endif %}>점심 60분</option>
+      <option value="90" {% if lunch_min == 90 %}selected{% endif %}>점심 90분</option>
+    </select>
+    <select name="category">
+      <option value="">전체</option>
+      {% for c in categories %}
+        <option value="{{ c }}" {% if c == selected_category %}selected{% endif %}>{{ c }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit">검색</button>
+  </form>
+
+  <p>{{ restaurants|length }}곳</p>
+  <ul>
+    {% for r in restaurants %}
+      <li>
+        <span class="walk">도보 {{ r.walk_min }}분</span>
+        <div class="name">{{ r.name }}</div>
+        <div class="meta">
+          {{ r.category_main }}{% if r.category_detail %} · {{ r.category_detail }}{% endif %}
+          · {{ r.distance }}m · {{ r.road_address|default:r.address }}
+        </div>
+      </li>
+    {% empty %}
+      <li>조건에 맞는 식당이 없어요.</li>
+    {% endfor %}
+  </ul>
+</body>
+</html>
