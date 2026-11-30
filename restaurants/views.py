@@ -3,9 +3,10 @@ from django.shortcuts import render
 from .geo import distance_m, meters_to_degrees
 from .models import Restaurant
 
-# 기본 위치: 신촌역 (다음 단계에서 브라우저 위치로 바꿀 예정)
+# 기본 위치: 신촌역 (브라우저 위치를 못 받았거나 서비스 지역 밖일 때 사용)
 DEFAULT_LAT = 37.555134
 DEFAULT_LON = 126.936893
+SERVICE_RADIUS_M = 1000  # 데이터를 모은 범위 (신촌역 반경 1km)
 
 # 점심시간 계산 기준 (README의 "점심 1시간" 아이디어를 숫자로 정리)
 EAT_MIN = 25            # 식사 시간
@@ -23,8 +24,23 @@ def to_float(value, default):
 
 
 def restaurant_list(request):
-    lat = to_float(request.GET.get("lat"), DEFAULT_LAT)
-    lon = to_float(request.GET.get("lon"), DEFAULT_LON)
+    lat = to_float(request.GET.get("lat"), None)
+    lon = to_float(request.GET.get("lon"), None)
+
+    # 위치 상태: default(기본 위치) / mine(내 위치) / outside(서비스 지역 밖)
+    if lat is None or lon is None:
+        location_status = "default"
+        lat, lon = DEFAULT_LAT, DEFAULT_LON
+    elif distance_m(DEFAULT_LAT, DEFAULT_LON, lat, lon) > SERVICE_RADIUS_M:
+        location_status = "outside"
+        user_lat, user_lon = lat, lon  # 검색 조건을 바꿔도 다시 위치를 묻지 않도록 보관
+        lat, lon = DEFAULT_LAT, DEFAULT_LON
+    else:
+        location_status = "mine"
+
+    if location_status != "outside":
+        user_lat, user_lon = lat, lon
+
     lunch_min = int(to_float(request.GET.get("lunch"), 60))
     category = request.GET.get("category", "")
 
@@ -66,7 +82,8 @@ def restaurant_list(request):
         "max_distance": round(max_distance),
         "eat_min": EAT_MIN,
         "wait_min": WAIT_MIN,
+        "location_status": location_status,
+        "user_lat": user_lat,
+        "user_lon": user_lon,
     }
     return render(request, "restaurants/list.html", context)
-
-

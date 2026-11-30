@@ -15,16 +15,33 @@
     .name { font-weight: bold; }
     .meta { color: #666; font-size: 13px; }
     .walk { float: right; color: #1a73e8; font-weight: bold; }
+    .location { background: #f3f6fb; border-radius: 8px; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; }
+    .location button { margin-left: 8px; }
   </style>
 </head>
 <body>
   <h1>요어떤데</h1>
+
+  <div class="location">
+    {% if location_status == "mine" %}
+      📍 <b>내 위치</b> 기준이에요.
+    {% elif location_status == "outside" %}
+      📍 지금 위치는 아직 서비스 지역(신촌역 반경 1km) 밖이라 <b>신촌역</b> 기준으로 보여 드려요.
+    {% else %}
+      📍 <b>신촌역</b> 기준이에요. <span id="location-msg">내 위치를 찾는 중…</span>
+    {% endif %}
+    <button type="button" id="find-me">내 위치로 찾기</button>
+  </div>
   <p class="info">
     점심 {{ lunch_min }}분 기준: 식사 {{ eat_min }}분 + 대기 {{ wait_min }}분을 빼면
     편도 약 {{ one_way_min }}분, 직선거리 {{ max_distance }}m 안의 식당이에요.
   </p>
 
   <form method="get">
+    {% if location_status != "default" %}
+      <input type="hidden" name="lat" value="{{ user_lat }}">
+      <input type="hidden" name="lon" value="{{ user_lon }}">
+    {% endif %}
     <select name="lunch">
       <option value="50" {% if lunch_min == 50 %}selected{% endif %}>점심 50분</option>
       <option value="60" {% if lunch_min == 60 %}selected{% endif %}>점심 60분</option>
@@ -54,5 +71,35 @@
       <li>조건에 맞는 식당이 없어요.</li>
     {% endfor %}
   </ul>
+
+  <script>
+    // 브라우저에게 현재 위치를 물어보고, 위도·경도를 주소(lat, lon)에 붙여 다시 요청
+    function findMe() {
+      const msg = document.getElementById("location-msg");
+      if (!navigator.geolocation) {
+        if (msg) msg.textContent = "이 브라우저는 위치 기능을 지원하지 않아요.";
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const params = new URLSearchParams(window.location.search);
+          params.set("lat", pos.coords.latitude.toFixed(6));
+          params.set("lon", pos.coords.longitude.toFixed(6));
+          window.location.search = params.toString();
+        },
+        () => {
+          if (msg) msg.textContent = "위치 권한이 없어서 신촌역 기준으로 보여 드려요.";
+        },
+        { timeout: 10000 }
+      );
+    }
+
+    document.getElementById("find-me").addEventListener("click", findMe);
+
+    // 처음 들어왔을 때(주소에 위치가 없을 때)만 자동으로 위치 요청
+    {% if location_status == "default" %}
+      findMe();
+    {% endif %}
+  </script>
 </body>
 </html>
