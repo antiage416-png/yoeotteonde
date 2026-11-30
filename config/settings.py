@@ -59,7 +59,7 @@ ROOT_URLCONF = 'config.urls'
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',
-        'DIRS': [],
+        'DIRS': [BASE_DIR / "templates"],  # 프로젝트 공통 템플릿(base.html) 위치
         'APP_DIRS': True,
         'OPTIONS': {
             'context_processors': [

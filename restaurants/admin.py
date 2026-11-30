@@ -1,11 +1,18 @@
 from django.contrib import admin
 
-# Register your models here.
-from .models import Restaurant
+from .models import Restaurant, Review
 
 
 @admin.register(Restaurant)
 class RestaurantAdmin(admin.ModelAdmin):
-    list_display = ("name", "category_main", "category_detail", "rating", "review_count")
+    list_display = ("name", "category_main", "category_detail", "road_address")
     list_filter = ("category_main",)
     search_fields = ("name", "road_address")
+
+
+@admin.register(Review)
+class ReviewAdmin(admin.ModelAdmin):
+    list_display = ("restaurant", "user", "rating", "created_at")
+    list_filter = ("rating",)
+    search_fields = ("restaurant__name", "user__nickname", "content")
+    raw_id_fields = ("restaurant", "user")

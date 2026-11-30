@@ -1,51 +1,27 @@
-<!DOCTYPE html>
-<html lang="ko">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>요어떤데 - 점심 맛집</title>
-  <style>
-    body { font-family: "Malgun Gothic", sans-serif; max-width: 720px; margin: 0 auto; padding: 16px; color: #222; }
-    h1 { margin-bottom: 4px; }
-    .info { color: #666; font-size: 14px; margin-bottom: 16px; }
-    form { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
-    select, button { padding: 6px 10px; font-size: 14px; }
-    ul { list-style: none; padding: 0; }
-    li { border-bottom: 1px solid #eee; padding: 10px 0; }
-    .name { font-weight: bold; }
-    .meta { color: #666; font-size: 13px; }
-    .walk { float: right; color: #1a73e8; font-weight: bold; }
-    .location { background: #f3f6fb; border-radius: 8px; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; }
-    .location button { margin-left: 8px; }
-    .top { display: flex; justify-content: space-between; align-items: center; }
-    .auth { font-size: 14px; }
-    .auth form { display: inline; margin: 0; }
-    .auth button { padding: 4px 8px; font-size: 13px; }
-    #map { width: 100%; height: 380px; border-radius: 8px; margin-bottom: 16px; background: #eef1f5; }
-    .map-msg { padding: 16px; color: #666; font-size: 14px; }
-    li.place { cursor: pointer; }
-    li.place:hover { background: #fafbfd; }
-    .iw { padding: 8px 10px; font-size: 13px; line-height: 1.5; white-space: nowrap; }
-    .iw a { color: #1a73e8; }
-  </style>
-</head>
-<body>
-  <div class="top">
-    <h1>요어떤데</h1>
-    <div class="auth">
-      {% if user.is_authenticated %}
-        <b>{{ user.nickname }}</b>님
-        <form method="post" action="{% url 'accounts:logout' %}">
-          {% csrf_token %}
-          <button type="submit">로그아웃</button>
-        </form>
-      {% else %}
-        <a href="{% url 'accounts:login' %}">로그인</a> ·
-        <a href="{% url 'accounts:signup' %}">회원가입</a>
-      {% endif %}
-    </div>
-  </div>
+{% extends "base.html" %}
 
+{% block title %}요어떤데 - 점심 맛집{% endblock %}
+
+{% block extra_head %}
+<style>
+  .info { color: #666; font-size: 14px; margin-bottom: 16px; }
+  .search { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+  .location { background: #f3f6fb; border-radius: 8px; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; }
+  .location button { margin-left: 8px; }
+  #map { width: 100%; height: 380px; border-radius: 8px; margin-bottom: 16px; background: #eef1f5; }
+  .map-msg { padding: 16px; color: #666; font-size: 14px; }
+  .places { list-style: none; padding: 0; }
+  .places li { border-bottom: 1px solid #eee; padding: 10px 0; }
+  .name { font-weight: bold; color: #222; text-decoration: none; }
+  .name:hover { text-decoration: underline; }
+  .meta { color: #666; font-size: 13px; }
+  .walk { float: right; color: #1a73e8; font-weight: bold; }
+  .show-on-map { font-size: 12px; margin-left: 6px; cursor: pointer; color: #888; }
+  .iw { padding: 8px 10px; font-size: 13px; line-height: 1.5; white-space: nowrap; }
+</style>
+{% endblock %}
+
+{% block content %}
   <div class="location">
     {% if location_status == "mine" %}
       📍 <b>내 위치</b> 기준이에요.
@@ -56,12 +32,13 @@
     {% endif %}
     <button type="button" id="find-me">내 위치로 찾기</button>
   </div>
+
   <p class="info">
     점심 {{ lunch_min }}분 기준: 식사 {{ eat_min }}분 + 대기 {{ wait_min }}분을 빼면
     편도 약 {{ one_way_min }}분, 직선거리 {{ max_distance }}m 안의 식당이에요.
   </p>
 
-  <form method="get">
+  <form method="get" class="search">
     {% if location_status != "default" %}
       <input type="hidden" name="lat" value="{{ user_lat }}">
       <input type="hidden" name="lon" value="{{ user_lon }}">
@@ -77,6 +54,10 @@
         <option value="{{ c }}" {% if c == selected_category %}selected{% endif %}>{{ c }}</option>
       {% endfor %}
     </select>
+    <select name="sort">
+      <option value="distance" {% if sort == "distance" %}selected{% endif %}>거리순</option>
+      <option value="rating" {% if sort == "rating" %}selected{% endif %}>평점순</option>
+    </select>
     <button type="submit">검색</button>
   </form>
 
@@ -88,21 +69,29 @@
   {{ map_data|json_script:"map-data" }}
 
   <p>{{ restaurants|length }}곳</p>
-  <ul>
+  <ul class="places">
     {% for r in restaurants %}
-      <li class="place" data-index="{{ forloop.counter0 }}">
+      <li>
         <span class="walk">도보 {{ r.walk_min }}분</span>
-        <div class="name">{{ r.name }}</div>
+        <a class="name" href="{% url 'restaurants:detail' r.pk %}{% if query %}?{{ query }}{% endif %}">{{ r.name }}</a>
+        <span class="show-on-map" data-index="{{ forloop.counter0 }}">지도에서 보기</span>
         <div class="meta">
+          {% if r.review_count %}
+            <span class="stars">★</span> {{ r.rating_avg|floatformat:1 }} ({{ r.review_count }}) ·
+          {% else %}
+            리뷰 없음 ·
+          {% endif %}
           {{ r.category_main }}{% if r.category_detail %} · {{ r.category_detail }}{% endif %}
-          · {{ r.distance }}m · {{ r.road_address|default:r.address }}
+          · {{ r.distance }}m
         </div>
       </li>
     {% empty %}
       <li>조건에 맞는 식당이 없어요.</li>
     {% endfor %}
   </ul>
+{% endblock %}
 
+{% block scripts %}
   <script>
     // 브라우저에게 현재 위치를 물어보고, 위도·경도를 주소(lat, lon)에 붙여 다시 요청
     function findMe() {
@@ -138,6 +127,7 @@
   <script>
     kakao.maps.load(function () {
       const data = JSON.parse(document.getElementById("map-data").textContent);
+      const query = window.location.search;  // 상세 페이지로 갈 때 검색 조건 유지
       const center = new kakao.maps.LatLng(data.center.lat, data.center.lon);
       const map = new kakao.maps.Map(document.getElementById("map"), { center: center, level: 4 });
 
@@ -165,25 +155,21 @@
       function openInfo(p, marker) {
         const box = document.createElement("div");
         box.className = "iw";
-        const title = document.createElement("b");
+        const title = document.createElement("a");
+        title.href = p.url + query;
         title.textContent = p.name;  // textContent: 가게 이름에 특수문자가 있어도 안전
+        title.style.fontWeight = "bold";
         box.appendChild(title);
         box.appendChild(document.createElement("br"));
-        box.appendChild(document.createTextNode(p.category + " · 도보 " + p.walk_min + "분 "));
-        if (p.url) {
-          const link = document.createElement("a");
-          link.href = p.url; link.target = "_blank"; link.rel = "noopener";
-          link.textContent = "카카오맵";
-          box.appendChild(link);
-        }
+        box.appendChild(document.createTextNode(p.category + " · 도보 " + p.walk_min + "분"));
         infowindow.setContent(box);
         infowindow.open(map, marker);
       }
 
-      // 목록을 클릭하면 지도에서 해당 식당으로 이동
-      document.querySelectorAll("li.place").forEach(function (li) {
-        li.addEventListener("click", function () {
-          const i = Number(li.dataset.index);
+      // "지도에서 보기"를 누르면 지도에서 해당 식당으로 이동
+      document.querySelectorAll(".show-on-map").forEach(function (el) {
+        el.addEventListener("click", function () {
+          const i = Number(el.dataset.index);
           map.panTo(markers[i].getPosition());
           openInfo(data.places[i], markers[i]);
           window.scrollTo({ top: 0, behavior: "smooth" });
@@ -192,5 +178,4 @@
     });
   </script>
   {% endif %}
-</body>
-</html>
+{% endblock %}

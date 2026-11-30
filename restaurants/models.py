@@ -1,9 +1,10 @@
+from django.conf import settings
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
-# Create your models here.
 
 class Restaurant(models.Model):
-    # 카카오 장소 ID: 중복 제거와 평점 연결의 기준
+    # 카카오 장소 ID: 중복 제거의 기준
     kakao_id = models.CharField(max_length=20, unique=True)
 
     name = models.CharField(max_length=100)
@@ -16,12 +17,31 @@ class Restaurant(models.Model):
     lat = models.FloatField()  # 위도 (카카오의 y)
     place_url = models.URLField(blank=True)  # 카카오맵 상세 페이지
 
-    # 평점은 나중에 크롤링으로 채우기 때문에 비어 있어도 됨
-    rating = models.FloatField(null=True, blank=True)
-    review_count = models.PositiveIntegerField(null=True, blank=True)
+    # 평점·리뷰 수는 따로 저장하지 않고 Review에서 계산 (값이 어긋나지 않도록)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
         return self.name
+
+
+class Review(models.Model):
+    restaurant = models.ForeignKey(Restaurant, on_delete=models.CASCADE, related_name="reviews")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="reviews")
+    rating = models.PositiveSmallIntegerField(
+        "별점", validators=[MinValueValidator(1), MaxValueValidator(5)]
+    )
+    content = models.TextField("내용", max_length=500)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            # 한 사람은 한 식당에 리뷰 1개만 (별점 조작 방지)
+            models.UniqueConstraint(fields=["restaurant", "user"], name="one_review_per_user"),
+        ]
+
+    def __str__(self):
+        return f"{self.restaurant.name} - {self.user} ({self.rating}점)"
