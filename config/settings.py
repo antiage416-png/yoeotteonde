@@ -41,6 +41,7 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     "restaurants",
+    'accounts',
 ]
 
 MIDDLEWARE = [
@@ -132,3 +133,12 @@ MAILERS = {
 
 # 카카오 지도(JavaScript SDK) 키: 브라우저에 노출되는 키라서 카카오 콘솔에 등록한 도메인에서만 동작함
 KAKAO_JS_KEY = os.getenv("KAKAO_JS_KEY", "")
+
+# 직접 만든 User 모델 사용 (닉네임 추가)
+AUTH_USER_MODEL = "accounts.User"
+
+# 로그인·로그아웃 후 이동할 곳
+LOGIN_URL = "accounts:login"
+LOGIN_REDIRECT_URL = "restaurants:list"
+LOGOUT_REDIRECT_URL = "restaurants:list"
+
