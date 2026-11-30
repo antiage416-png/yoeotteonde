@@ -1,5 +1,5 @@
+from django.conf import settings
 from django.shortcuts import render
-
 from .geo import distance_m, meters_to_degrees
 from .models import Restaurant
 
@@ -73,6 +73,24 @@ def restaurant_list(request):
         .order_by("category_main")
     )
 
+
+    # 지도에 넘길 데이터 (템플릿에서 json_script로 안전하게 JSON 변환)
+    map_data = {
+        "center": {"lat": lat, "lon": lon},
+        "radius": round(max_distance),
+        "places": [
+            {
+                "name": r.name,
+                "lat": r.lat,
+                "lon": r.lon,
+                "walk_min": r.walk_min,
+                "category": r.category_main,
+                "url": r.place_url,
+            }
+            for r in results
+        ],
+    }
+    
     context = {
         "restaurants": results,
         "categories": categories,
@@ -85,5 +103,7 @@ def restaurant_list(request):
         "location_status": location_status,
         "user_lat": user_lat,
         "user_lon": user_lon,
+        "map_data": map_data,
+        "kakao_js_key": settings.KAKAO_JS_KEY,
     }
     return render(request, "restaurants/list.html", context)

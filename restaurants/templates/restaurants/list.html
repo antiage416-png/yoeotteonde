@@ -17,6 +17,12 @@
     .walk { float: right; color: #1a73e8; font-weight: bold; }
     .location { background: #f3f6fb; border-radius: 8px; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; }
     .location button { margin-left: 8px; }
+    #map { width: 100%; height: 380px; border-radius: 8px; margin-bottom: 16px; background: #eef1f5; }
+    .map-msg { padding: 16px; color: #666; font-size: 14px; }
+    li.place { cursor: pointer; }
+    li.place:hover { background: #fafbfd; }
+    .iw { padding: 8px 10px; font-size: 13px; line-height: 1.5; white-space: nowrap; }
+    .iw a { color: #1a73e8; }
   </style>
 </head>
 <body>
@@ -56,10 +62,17 @@
     <button type="submit">검색</button>
   </form>
 
+  <div id="map">
+    {% if not kakao_js_key %}
+      <p class="map-msg">지도를 보려면 .env에 KAKAO_JS_KEY를 넣어 주세요.</p>
+    {% endif %}
+  </div>
+  {{ map_data|json_script:"map-data" }}
+
   <p>{{ restaurants|length }}곳</p>
   <ul>
     {% for r in restaurants %}
-      <li>
+      <li class="place" data-index="{{ forloop.counter0 }}">
         <span class="walk">도보 {{ r.walk_min }}분</span>
         <div class="name">{{ r.name }}</div>
         <div class="meta">
@@ -101,5 +114,65 @@
       findMe();
     {% endif %}
   </script>
+
+  {% if kakao_js_key %}
+  <script src="https://dapi.kakao.com/v2/maps/sdk.js?appkey={{ kakao_js_key }}&autoload=false"></script>
+  <script>
+    kakao.maps.load(function () {
+      const data = JSON.parse(document.getElementById("map-data").textContent);
+      const center = new kakao.maps.LatLng(data.center.lat, data.center.lon);
+      const map = new kakao.maps.Map(document.getElementById("map"), { center: center, level: 4 });
+
+      // 점심시간 안에 갈 수 있는 범위를 원으로 표시
+      new kakao.maps.Circle({
+        map: map, center: center, radius: data.radius,
+        strokeWeight: 2, strokeColor: "#1a73e8", strokeOpacity: 0.7,
+        fillColor: "#1a73e8", fillOpacity: 0.06,
+      });
+
+      // 기준 위치 표시
+      new kakao.maps.CustomOverlay({
+        map: map, position: center, yAnchor: 1.4,
+        content: '<div style="background:#1a73e8;color:#fff;padding:3px 8px;border-radius:12px;font-size:12px;">기준 위치</div>',
+      });
+
+      // 식당 마커 + 클릭하면 정보창
+      const infowindow = new kakao.maps.InfoWindow({ removable: true });
+      const markers = data.places.map(function (p) {
+        const marker = new kakao.maps.Marker({ map: map, position: new kakao.maps.LatLng(p.lat, p.lon) });
+        kakao.maps.event.addListener(marker, "click", function () { openInfo(p, marker); });
+        return marker;
+      });
+
+      function openInfo(p, marker) {
+        const box = document.createElement("div");
+        box.className = "iw";
+        const title = document.createElement("b");
+        title.textContent = p.name;  // textContent: 가게 이름에 특수문자가 있어도 안전
+        box.appendChild(title);
+        box.appendChild(document.createElement("br"));
+        box.appendChild(document.createTextNode(p.category + " · 도보 " + p.walk_min + "분 "));
+        if (p.url) {
+          const link = document.createElement("a");
+          link.href = p.url; link.target = "_blank"; link.rel = "noopener";
+          link.textContent = "카카오맵";
+          box.appendChild(link);
+        }
+        infowindow.setContent(box);
+        infowindow.open(map, marker);
+      }
+
+      // 목록을 클릭하면 지도에서 해당 식당으로 이동
+      document.querySelectorAll("li.place").forEach(function (li) {
+        li.addEventListener("click", function () {
+          const i = Number(li.dataset.index);
+          map.panTo(markers[i].getPosition());
+          openInfo(data.places[i], markers[i]);
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        });
+      });
+    });
+  </script>
+  {% endif %}
 </body>
 </html>
