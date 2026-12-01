@@ -18,13 +18,31 @@
   .reviews p { margin: 4px 0; white-space: pre-line; }
   .score-help { font-size: 12px; color: #888; }
   .delete-form { margin-top: 8px; }
+  .title-row { display: flex; align-items: center; gap: 12px; }
+  .fav-btn { background: #fff; border: 1px solid #e5484d; color: #e5484d; border-radius: 16px; padding: 4px 12px; cursor: pointer; }
+  .fav-btn.on { background: #e5484d; color: #fff; }
 </style>
 {% endblock %}
 
 {% block content %}
   <p class="back"><a href="{% url 'restaurants:list' %}{% if query %}?{{ query }}{% endif %}">← 목록으로</a></p>
 
-  <h2>{{ restaurant.name }}</h2>
+  <div class="title-row">
+    <h2>{{ restaurant.name }}</h2>
+    {% if user.is_authenticated %}
+      <form method="post" action="{% url 'restaurants:favorite_toggle' restaurant.pk %}">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ request.get_full_path }}">
+        {% if is_favorite %}
+          <button type="submit" class="fav-btn on">♥ 찜 해제</button>
+        {% else %}
+          <button type="submit" class="fav-btn">♡ 찜하기</button>
+        {% endif %}
+      </form>
+    {% else %}
+      <a class="muted" href="{% url 'accounts:login' %}?next={{ request.get_full_path|urlencode }}">♡ 로그인하고 찜하기</a>
+    {% endif %}
+  </div>
   <p class="muted">
     {{ restaurant.category_main }}{% if restaurant.category_detail %} · {{ restaurant.category_detail }}{% endif %}<br>
     {{ restaurant.road_address|default:restaurant.address }}

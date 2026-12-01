@@ -17,6 +17,8 @@
   .meta { color: #666; font-size: 13px; }
   .walk { float: right; color: #1a73e8; font-weight: bold; }
   .show-on-map { font-size: 12px; margin-left: 6px; cursor: pointer; color: #888; }
+  .random { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; background: #fff8e6; border-radius: 8px; padding: 10px 12px; margin-bottom: 16px; font-size: 14px; }
+  .random button { padding: 8px 14px; font-size: 15px; }
   .iw { padding: 8px 10px; font-size: 13px; line-height: 1.5; white-space: nowrap; }
 </style>
 {% endblock %}
@@ -61,6 +63,23 @@
     <button type="submit">검색</button>
   </form>
 
+  <form method="get" action="{% url 'restaurants:random' %}" class="random">
+    {% if location_status != "default" %}
+      <input type="hidden" name="lat" value="{{ user_lat }}">
+      <input type="hidden" name="lon" value="{{ user_lon }}">
+    {% endif %}
+    <input type="hidden" name="lunch" value="{{ lunch_min }}">
+    <input type="hidden" name="category" value="{{ selected_category }}">
+    <input type="hidden" name="sort" value="{{ sort }}">
+    <button type="submit" class="btn-primary">오늘 뭐 먹지? 🎲</button>
+    {% if user.is_authenticated %}
+      <label><input type="checkbox" name="only_favorites" value="1"> 찜한 곳 중에서만</label>
+      <span class="muted">내가 별점 1~2점 준 곳은 빼고 골라요</span>
+    {% else %}
+      <span class="muted">지금 조건({{ restaurants|length }}곳) 안에서 한 곳을 골라 드려요</span>
+    {% endif %}
+  </form>
+
   <div id="map">
     {% if not kakao_js_key %}
       <p class="map-msg">지도를 보려면 .env에 KAKAO_JS_KEY를 넣어 주세요.</p>
@@ -74,6 +93,7 @@
       <li>
         <span class="walk">도보 {{ r.walk_min }}분</span>
         <a class="name" href="{% url 'restaurants:detail' r.pk %}{% if query %}?{{ query }}{% endif %}">{{ r.name }}</a>
+        {% if r.pk in favorite_ids %}<span class="heart" title="찜한 식당">♥</span>{% endif %}
         <span class="show-on-map" data-index="{{ forloop.counter0 }}">지도에서 보기</span>
         <div class="meta">
           {% if r.review_count %}

@@ -1,3 +1,5 @@
+import random
+
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -5,11 +7,12 @@ from django.db.models import Avg, Count, Sum
 from django.http import QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from .forms import ReviewForm
 from .geo import distance_m, meters_to_degrees
-from .models import Restaurant, Review
+from .models import Favorite, Restaurant, Review
 from .ratings import bayesian_score, global_mean
 
 # 기본 위치: 신촌역 (브라우저 위치를 못 받았거나 서비스 지역 밖일 때 사용)
@@ -62,17 +65,18 @@ def with_review_stats(queryset):
     )
 
 
-def restaurant_list(request):
-    lat, lon, location_status, user_lat, user_lon = get_location(request.GET)
-    lunch_min = int(to_float(request.GET.get("lunch"), 60))
-    category = request.GET.get("category", "")
-    sort = request.GET.get("sort", "distance")
-
-    # 1) 왕복으로 걸을 수 있는 시간 -> 편도 최대 직선거리
+def lunch_range(lunch_min):
+    """점심시간(분) -> 편도로 걸을 수 있는 시간(분), 최대 직선거리(m)"""
     one_way_min = max((lunch_min - EAT_MIN - WAIT_MIN) / 2, 0)
-    max_distance = one_way_min * WALK_M_PER_MIN / DETOUR
+    return one_way_min, one_way_min * WALK_M_PER_MIN / DETOUR
 
-    # 2) DB에서 사각형 범위로 먼저 거르기 (전체를 다 계산하지 않도록)
+
+def find_nearby(lat, lon, max_distance, category=""):
+    """
+    기준 위치에서 max_distance(m) 안의 식당 목록 (목록 화면과 랜덤 추천이 함께 사용)
+    각 식당에 distance, walk_min, score, review_count, rating_avg가 붙어서 나옴
+    """
+    # 1) DB에서 사각형 범위로 먼저 거르기 (전체를 다 계산하지 않도록)
     d_lat, d_lon = meters_to_degrees(max_distance, lat)
     qs = Restaurant.objects.filter(
         lat__range=(lat - d_lat, lat + d_lat),
@@ -82,7 +86,7 @@ def restaurant_list(request):
         qs = qs.filter(category_main=category)
     qs = with_review_stats(qs)
 
-    # 3) 남은 것만 정확한 거리 계산 + 베이지안 점수
+    # 2) 남은 것만 정확한 거리 계산 + 베이지안 점수
     mean = global_mean()
     results = []
     for r in qs:
@@ -92,6 +96,24 @@ def restaurant_list(request):
             r.walk_min = walk_minutes(dist)
             r.score = bayesian_score(r.rating_sum or 0, r.review_count, mean)
             results.append(r)
+    return results
+
+
+def favorite_ids(user):
+    """로그인한 사용자가 찜한 식당 id 집합 (목록에서 ♥ 표시용, 쿼리 1번)"""
+    if not user.is_authenticated:
+        return set()
+    return set(user.favorites.values_list("restaurant_id", flat=True))
+
+
+def restaurant_list(request):
+    lat, lon, location_status, user_lat, user_lon = get_location(request.GET)
+    lunch_min = int(to_float(request.GET.get("lunch"), 60))
+    category = request.GET.get("category", "")
+    sort = request.GET.get("sort", "distance")
+
+    one_way_min, max_distance = lunch_range(lunch_min)
+    results = find_nearby(lat, lon, max_distance, category)
 
     if sort == "rating":
         # 리뷰 있는 곳 먼저 → 점수 높은 순 → 리뷰 많은 순 → 가까운 순
@@ -140,6 +162,7 @@ def restaurant_list(request):
         "map_data": map_data,
         "kakao_js_key": settings.KAKAO_JS_KEY,
         "query": request.GET.urlencode(),  # 상세 페이지 갔다가 돌아올 때 검색 조건 유지
+        "favorite_ids": favorite_ids(request.user),
     }
     return render(request, "restaurants/list.html", context)
 
@@ -154,8 +177,10 @@ def restaurant_detail(request, pk, form=None):
     dist = distance_m(lat, lon, restaurant.lat, restaurant.lon)
 
     my_review = None
+    is_favorite = False
     if request.user.is_authenticated:
         my_review = reviews.filter(user=request.user).first()
+        is_favorite = Favorite.objects.filter(user=request.user, restaurant=restaurant).exists()
         if form is None:
             form = ReviewForm(instance=my_review)
 
@@ -164,6 +189,7 @@ def restaurant_detail(request, pk, form=None):
         "reviews": reviews,
         "score": score,
         "my_review": my_review,
+        "is_favorite": is_favorite,
         "form": form,
         "distance": round(dist),
         "walk_min": walk_minutes(dist),
@@ -210,3 +236,79 @@ def review_delete(request, pk):
     review.delete()
     messages.success(request, "리뷰를 삭제했어요.")
     return redirect(detail_url(pk, request.POST.get("query", "")))
+
+
+def safe_next(request, fallback):
+    """돌아갈 주소(next)가 우리 사이트 안의 주소일 때만 사용 (다른 사이트로 보내는 공격 방지)"""
+    next_url = request.POST.get("next") or request.GET.get("next")
+    if next_url and url_has_allowed_host_and_scheme(
+        next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        return next_url
+    return fallback
+
+
+@login_required
+@require_POST
+def favorite_toggle(request, pk):
+    """찜하기 ↔ 찜 해제"""
+    restaurant = get_object_or_404(Restaurant, pk=pk)
+    favorite, created = Favorite.objects.get_or_create(user=request.user, restaurant=restaurant)
+    if created:
+        messages.success(request, f"'{restaurant.name}'을(를) 찜했어요.")
+    else:
+        favorite.delete()
+        messages.success(request, f"'{restaurant.name}' 찜을 해제했어요.")
+    return redirect(safe_next(request, reverse("restaurants:detail", args=[pk])))
+
+
+@login_required
+def favorite_list(request):
+    """내가 찜한 식당 (최근에 찜한 순)"""
+    favorites = (
+        request.user.favorites.select_related("restaurant")
+        .order_by("-created_at")
+    )
+    stats = {
+        r.pk: r
+        for r in with_review_stats(Restaurant.objects.filter(favorited_by__user=request.user))
+    }
+    items = [(f, stats[f.restaurant_id]) for f in favorites]
+    return render(request, "restaurants/favorites.html", {"items": items})
+
+
+def random_pick(request):
+    """
+    오늘 뭐 먹지? - 지금 검색 조건 안에서 한 곳을 무작위로 골라 상세 페이지로 이동
+    로그인 사용자: 내가 별점 1~2점을 준 곳은 제외, '찜한 곳 중에서만' 선택 가능
+    """
+    lat, lon, _, _, _ = get_location(request.GET)
+    lunch_min = int(to_float(request.GET.get("lunch"), 60))
+    category = request.GET.get("category", "")
+    only_favorites = request.GET.get("only_favorites") == "1"
+
+    _, max_distance = lunch_range(lunch_min)
+    candidates = find_nearby(lat, lon, max_distance, category)
+
+    if request.user.is_authenticated:
+        disliked = set(
+            Review.objects.filter(user=request.user, rating__lte=2).values_list("restaurant_id", flat=True)
+        )
+        candidates = [r for r in candidates if r.pk not in disliked]
+        if only_favorites:
+            liked = favorite_ids(request.user)
+            candidates = [r for r in candidates if r.pk in liked]
+
+    # 랜덤 추천 옵션은 목록 화면의 검색 조건에 섞이지 않게 빼고 넘김
+    params = request.GET.copy()
+    params.pop("only_favorites", None)
+    query = params.urlencode()
+
+    if not candidates:
+        messages.error(request, "조건에 맞는 식당이 없어요. 점심시간이나 카테고리를 바꿔 보세요.")
+        url = reverse("restaurants:list")
+        return redirect(f"{url}?{query}" if query else url)
+
+    pick = random.choice(candidates)
+    messages.success(request, f"🎲 오늘의 추천은 '{pick.name}'! (후보 {len(candidates)}곳 중에서 골랐어요)")
+    return redirect(detail_url(pick.pk, query))

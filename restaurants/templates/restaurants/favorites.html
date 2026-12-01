@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+
+{% block title %}찜 목록 - 요어떤데{% endblock %}
+
+{% block extra_head %}
+<style>
+  .places { list-style: none; padding: 0; }
+  .places li { border-bottom: 1px solid #eee; padding: 10px 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .name { font-weight: bold; color: #222; text-decoration: none; }
+  .name:hover { text-decoration: underline; }
+  .meta { color: #666; font-size: 13px; }
+  .unfav { background: #fff; border: 1px solid #ddd; border-radius: 16px; padding: 4px 10px; font-size: 13px; cursor: pointer; }
+</style>
+{% endblock %}
+
+{% block content %}
+  <p><a href="{% url 'restaurants:list' %}">← 목록으로</a></p>
+  <h2><span class="heart">♥</span> 찜 목록 ({{ items|length }})</h2>
+
+  <ul class="places">
+    {% for favorite, r in items %}
+      <li>
+        <div>
+          <a class="name" href="{% url 'restaurants:detail' r.pk %}">{{ r.name }}</a>
+          <div class="meta">
+            {% if r.review_count %}
+              <span class="stars">★</span> {{ r.rating_avg|floatformat:1 }} ({{ r.review_count }}) ·
+            {% else %}
+              리뷰 없음 ·
+            {% endif %}
+            {{ r.category_main }}{% if r.category_detail %} · {{ r.category_detail }}{% endif %}
+            · {{ favorite.created_at|date:"Y.m.d" }}에 찜함
+          </div>
+        </div>
+        <form method="post" action="{% url 'restaurants:favorite_toggle' r.pk %}">
+          {% csrf_token %}
+          <input type="hidden" name="next" value="{% url 'restaurants:favorites' %}">
+          <button type="submit" class="unfav">찜 해제</button>
+        </form>
+      </li>
+    {% empty %}
+      <li class="muted">아직 찜한 식당이 없어요. 식당 상세 페이지에서 ♡ 찜하기를 눌러 보세요.</li>
+    {% endfor %}
+  </ul>
+{% endblock %}

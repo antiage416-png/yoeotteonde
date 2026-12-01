@@ -45,3 +45,19 @@ class Review(models.Model):
 
     def __str__(self):
         return f"{self.restaurant.name} - {self.user} ({self.rating}점)"
+
+
+class Favorite(models.Model):
+    """찜: 사용자가 나중에 가 보고 싶은 식당"""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="favorites")
+    restaurant = models.ForeignKey(Restaurant, on_delete=models.CASCADE, related_name="favorited_by")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "restaurant"], name="one_favorite_per_user"),
+        ]
+
+    def __str__(self):
+        return f"{self.user} ♥ {self.restaurant.name}"
