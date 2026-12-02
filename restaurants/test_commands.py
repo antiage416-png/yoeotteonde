@@ -36,10 +36,26 @@ class FakeResponse:
         return self._data
 
 
+CODES = {"서울특별시 서대문구": "3120000", "서울특별시 마포구": "3130000"}
+
+
+def code_lookup_response(params):
+    """주소 LIKE로 1건 조회 → 그 구의 자치단체코드가 담긴 응답"""
+    code = CODES.get(params["cond[ROAD_NM_ADDR::LIKE]"])
+    items = [{"OPN_ATMY_GRP_CD": code}] if code else []
+    return FakeResponse({"response": {"header": {"resultCode": "00"},
+                                      "body": {"items": {"item": items}, "totalCount": len(items)}}})
+
+
 def fake_public_api(rows_by_district):
-    """구 이름별로 rows를 나눠 페이지 단위(100개)로 돌려주는 가짜 공공데이터 API"""
+    """구별 rows를 자치단체코드로 조회하면 페이지 단위(100개)로 돌려주는 가짜 공공데이터 API"""
+    by_code = {CODES[d]: rows for d, rows in rows_by_district.items()}
+
     def get(url, params=None, timeout=None):
-        rows = rows_by_district.get(params["cond[ROAD_NM_ADDR::LIKE]"], [])
+        if "cond[ROAD_NM_ADDR::LIKE]" in params:
+            return code_lookup_response(params)
+        assert "cond[ROAD_NM_ADDR::LIKE]" not in params  # 대량 조회는 반드시 코드로
+        rows = by_code.get(params["cond[OPN_ATMY_GRP_CD::EQ]"], [])
         page, size = int(params["pageNo"]), int(params["numOfRows"])
         chunk = rows[(page - 1) * size: page * size]
         return FakeResponse({"response": {
@@ -104,10 +120,54 @@ class GatewayErrorTest(TestCase):
             with self.assertRaisesMessage(Exception, "SERVICE_KEY_IS_NOT_REGISTERED_ERROR"):
                 call_command("import_restaurants", stdout=StringIO())
 
-    def test_encoding_key_is_rejected(self):
-        with mock.patch.dict("os.environ", {"DATA_GO_KR_API_KEY": "abc%2Bdef%3D%3D"}):
-            with self.assertRaisesMessage(Exception, "Decoding"):
-                call_command("import_restaurants", stdout=StringIO())
+    def test_encoding_key_is_decoded(self):
+        from restaurants.public_data import service_key
+        with mock.patch.dict("os.environ", {"DATA_GO_KR_API_KEY": "abc%2Bdef%2Fg%3D%3D"}):
+            self.assertEqual(service_key(), "abc+def/g==")  # Encoding 키 → Decoding 키
+        with mock.patch.dict("os.environ", {"DATA_GO_KR_API_KEY": "abc+def/g=="}):
+            self.assertEqual(service_key(), "abc+def/g==")  # Decoding 키는 그대로
+
+
+class SlowServerTest(TestCase):
+    """서버가 100개짜리 요청에 시간 초과로 답하면 개수를 줄여 이어 받고, 같은 데이터를 빠짐없이 저장"""
+
+    def test_shrinks_page_size_on_timeout(self):
+        rows = [public_row(f"A{i}", f"식당{i}", d_lat=0.00005 * i) for i in range(120)]
+        normal = fake_public_api({"서울특별시 서대문구": rows})
+        timeout = {"OpenAPI_ServiceResponse": {"cmmMsgHeader": {"errMsg": "SERVICETIMEOUT_ERROR"}}}
+        sizes = []
+
+        def get(url, params=None, timeout_=None, **kw):
+            if "cond[OPN_ATMY_GRP_CD::EQ]" in params:
+                sizes.append(int(params["numOfRows"]))
+                if int(params["numOfRows"]) > 25:   # 25개 넘게 달라고 하면 시간 초과
+                    return FakeResponse(timeout)
+            return normal(url, params=params)
+
+        out = StringIO()
+        with mock.patch.dict("os.environ", {"DATA_GO_KR_API_KEY": "test"}), \
+                mock.patch("requests.Session.get", side_effect=get), mock.patch("time.sleep"), \
+                mock.patch("builtins.print"):
+            call_command("import_restaurants", "--district", "서울특별시 서대문구", stdout=out)
+        self.assertEqual(Restaurant.objects.count(), 120)  # 0.00005도≈5.6m 간격, 모두 1km 안
+        self.assertIn(25, sizes)
+
+    def test_status_filter_fallback(self):
+        rows = [public_row("OPEN", "영업집"), {**public_row("CLOSED", "폐업집"), "SALS_STTS_CD": "03"}]
+        rows[0]["SALS_STTS_CD"] = "01"
+        normal = fake_public_api({"서울특별시 서대문구": rows})
+        timeout = {"OpenAPI_ServiceResponse": {"cmmMsgHeader": {"errMsg": "SERVICETIMEOUT_ERROR"}}}
+
+        def get(url, params=None, **kw):
+            if "cond[SALS_STTS_CD::EQ]" in params:
+                return FakeResponse(timeout)        # 영업상태 조건을 걸면 항상 시간 초과
+            return normal(url, params=params)
+
+        with mock.patch.dict("os.environ", {"DATA_GO_KR_API_KEY": "test"}), \
+                mock.patch("requests.Session.get", side_effect=get), mock.patch("time.sleep"), \
+                mock.patch("builtins.print"):
+            call_command("import_restaurants", "--district", "서울특별시 서대문구", stdout=StringIO())
+        self.assertEqual(list(Restaurant.objects.values_list("name", flat=True)), ["영업집"])
 
 
 class MatchKakaoTest(TestCase):
@@ -167,8 +227,11 @@ class MatchingTest(TestCase):
 
 def fake_badge_api(excellent_rows, centennial_rows):
     def get(url, params=None, timeout=None):
+        if "general_restaurants" in url:
+            return code_lookup_response(params)
         if "excellent_restaurant_info" in url:
-            rows = [r for r in excellent_rows if params["cond[ROAD_NM_ADDR::LIKE]"] in r.get("ROAD_NM_ADDR", "")]
+            gu = {v: k for k, v in CODES.items()}[params["cond[OPN_ATMY_GRP_CD::EQ]"]]
+            rows = [r for r in excellent_rows if gu in r.get("ROAD_NM_ADDR", "")]
             page, size = int(params["pageNo"]), int(params["numOfRows"])
             return FakeResponse({"response": {"header": {"resultCode": "00"}, "body": {
                 "items": {"item": rows[(page - 1) * size: page * size]}, "totalCount": len(rows)}}})

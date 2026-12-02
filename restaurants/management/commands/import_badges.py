@@ -19,7 +19,7 @@ from django.db import transaction
 
 from restaurants.matching import district, find_match
 from restaurants.models import Restaurant
-from restaurants.public_data import fetch_all, fetch_odcloud, service_key
+from restaurants.public_data import district_code, fetch_all, fetch_odcloud, service_key
 
 EXCELLENT_URL = "https://apis.data.go.kr/1741000/excellent_restaurant_info/info"
 # 백년가게 2026.08.20 기준 데이터 (매년 새 버전이 나오면 주소의 uddi 부분만 바꾸면 됨)
@@ -51,7 +51,8 @@ class Command(BaseCommand):
         # 1) 모범음식점
         rows = []
         for d in DISTRICTS:
-            got, _ = fetch_all(session, EXCELLENT_URL, {"cond[ROAD_NM_ADDR::LIKE]": d}, "모범음식점")
+            code = district_code(session, d)
+            got, _ = fetch_all(session, EXCELLENT_URL, {"cond[OPN_ATMY_GRP_CD::EQ]": code}, f"모범음식점 {d}")
             rows.extend(got)
         valid = [r for r in rows if is_valid_excellent(r)]
         excellent_ids = set()

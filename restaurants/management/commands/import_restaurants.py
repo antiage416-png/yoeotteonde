@@ -20,7 +20,7 @@ from pyproj import Transformer
 from restaurants.categories import to_category
 from restaurants.geo import distance_m
 from restaurants.models import Restaurant
-from restaurants.public_data import fetch_all, service_key
+from restaurants.public_data import ServerBusyError, district_code, fetch_all, service_key
 
 API_URL = "https://apis.data.go.kr/1741000/general_restaurants/info"
 OPEN_STATUS_CODE = "01"    # 영업상태코드: 01 = 영업/정상
@@ -105,10 +105,19 @@ class Command(BaseCommand):
 
     def fetch_district(self, district):
         """한 지역(구)의 영업 중인 일반음식점을 모든 페이지에 걸쳐 가져오기"""
-        rows, count = fetch_all(self.session, API_URL, {
-            "cond[ROAD_NM_ADDR::LIKE]": district,
-            "cond[SALS_STTS_CD::EQ]": OPEN_STATUS_CODE,
-        }, "일반음식점")
+        code = district_code(self.session, district)
+        self.request_count += 1
+        try:
+            rows, count = fetch_all(self.session, API_URL, {
+                "cond[OPN_ATMY_GRP_CD::EQ]": code,
+                "cond[SALS_STTS_CD::EQ]": OPEN_STATUS_CODE,
+            }, f"일반음식점 {district}")
+        except ServerBusyError:
+            # 영업상태 조건까지 걸면 서버가 못 버틸 때: 구 코드로만 받고 영업 중인 곳은 직접 거르기
+            self.stdout.write(self.style.WARNING("  영업상태 조건 없이 받아서 직접 거를게요 (시간이 좀 더 걸려요)"))
+            rows, count = fetch_all(self.session, API_URL, {"cond[OPN_ATMY_GRP_CD::EQ]": code},
+                                    f"일반음식점 {district}")
+            rows = [r for r in rows if (r.get("SALS_STTS_CD") or "").strip() == OPEN_STATUS_CODE]
         self.request_count += count
         return rows
 
