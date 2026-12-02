@@ -5,7 +5,8 @@
 {% block extra_head %}
 <style>
   .info { color: #666; font-size: 14px; margin-bottom: 16px; }
-  .search { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+  .search { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 16px; }
+  .search label { font-size: 14px; }
   .location { background: #f3f6fb; border-radius: 8px; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; }
   .location button { margin-left: 8px; }
   #map { width: 100%; height: 380px; border-radius: 8px; margin-bottom: 16px; background: #eef1f5; }
@@ -60,6 +61,20 @@
       <option value="distance" {% if sort == "distance" %}selected{% endif %}>거리순</option>
       <option value="rating" {% if sort == "rating" %}selected{% endif %}>평점순</option>
     </select>
+    <select name="badge">
+      <option value="">인증 전체</option>
+      {% for value, label in badge_choices %}
+        <option value="{{ value }}" {% if value == selected_badge %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <select name="tag">
+      <option value="">키워드 전체</option>
+      {% for value, label in tag_choices %}
+        <option value="{{ value }}" {% if value == selected_tag %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <label><input type="checkbox" name="high_rated" value="1" {% if high_rated %}checked{% endif %}> 이용자 평점 ★{{ min_rating }} 이상</label>
+    <label><input type="checkbox" name="include_bars" value="1" {% if include_bars %}checked{% endif %}> 술집 포함</label>
     <button type="submit">검색</button>
   </form>
 
@@ -71,6 +86,10 @@
     <input type="hidden" name="lunch" value="{{ lunch_min }}">
     <input type="hidden" name="category" value="{{ selected_category }}">
     <input type="hidden" name="sort" value="{{ sort }}">
+    {% if high_rated %}<input type="hidden" name="high_rated" value="1">{% endif %}
+    {% if include_bars %}<input type="hidden" name="include_bars" value="1">{% endif %}
+    {% if selected_badge %}<input type="hidden" name="badge" value="{{ selected_badge }}">{% endif %}
+    {% if selected_tag %}<input type="hidden" name="tag" value="{{ selected_tag }}">{% endif %}
     <button type="submit" class="btn-primary">오늘 뭐 먹지? 🎲</button>
     {% if user.is_authenticated %}
       <label><input type="checkbox" name="only_favorites" value="1"> 찜한 곳 중에서만</label>
@@ -94,6 +113,7 @@
         <span class="walk">도보 {{ r.walk_min }}분</span>
         <a class="name" href="{% url 'restaurants:detail' r.pk %}{% if query %}?{{ query }}{% endif %}">{{ r.name }}</a>
         {% if r.pk in favorite_ids %}<span class="heart" title="찜한 식당">♥</span>{% endif %}
+        {% include "restaurants/_badges.html" with r=r %}
         <span class="show-on-map" data-index="{{ forloop.counter0 }}">지도에서 보기</span>
         <div class="meta">
           {% if r.review_count %}
@@ -101,12 +121,19 @@
           {% else %}
             리뷰 없음 ·
           {% endif %}
-          {{ r.category_main }}{% if r.category_detail %} · {{ r.category_detail }}{% endif %}
+          {{ r.category_main }}{% if r.category_detail and r.category_detail != r.category_main %} · {{ r.category_detail }}{% endif %}
           · {{ r.distance }}m
         </div>
+        {% if r.top_tags %}
+          <div>{% for label, n in r.top_tags %}<span class="tag-chip">{{ label }} {{ n }}</span>{% endfor %}</div>
+        {% endif %}
       </li>
     {% empty %}
-      <li>조건에 맞는 식당이 없어요.</li>
+      <li>
+        조건에 맞는 식당이 없어요.
+        {% if selected_tag %}<br><span class="muted">키워드 필터는 이용자 리뷰 기준이라 아직 리뷰가 적으면 결과가 없을 수 있어요.</span>{% endif %}
+        {% if high_rated %}<br><span class="muted">★{{ min_rating }} 이상 필터는 우리 서비스 리뷰 기준이에요. 아직 리뷰가 적다면 필터를 끄고 첫 리뷰를 남겨 주세요!</span>{% endif %}
+      </li>
     {% endfor %}
   </ul>
 {% endblock %}

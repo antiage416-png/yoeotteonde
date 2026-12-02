@@ -3,7 +3,7 @@ from django.urls import reverse
 
 from accounts.models import User
 
-from .models import Favorite, Restaurant, Review
+from .models import Favorite, Restaurant, Review, ReviewTag
 from .ratings import PRIOR_WEIGHT, bayesian_score
 
 SINCHON = {"lat": 37.555134, "lon": 126.936893}
@@ -11,7 +11,7 @@ SINCHON = {"lat": 37.555134, "lon": 126.936893}
 
 def make_restaurant(name, d_lat=0.0, **kwargs):
     return Restaurant.objects.create(
-        kakao_id=name, name=name, category_main=kwargs.pop("category", "한식"),
+        license_no=name, name=name, category_main=kwargs.pop("category", "한식"),
         lat=SINCHON["lat"] + d_lat, lon=SINCHON["lon"], **kwargs,
     )
 
@@ -207,3 +207,109 @@ class RandomPickTest(TestCase):
         res = self.client.get(self.url, {"category": "없는카테고리", "lunch": "60"})
         self.assertTrue(res["Location"].startswith(reverse("restaurants:list")))
         self.assertIn("category=", res["Location"])
+
+
+class FilterTest(TestCase):
+    def setUp(self):
+        self.good = make_restaurant("맛집", d_lat=0.001)
+        self.soso = make_restaurant("보통집", d_lat=0.002)
+        self.no_review = make_restaurant("리뷰없는집", d_lat=0.003)
+        self.bar = make_restaurant("호프집", d_lat=0.001, category="술집")
+        self.closed = make_restaurant("폐업집", d_lat=0.001, is_open=False)
+        u1 = User.objects.create_user("a", password="pw!12345", nickname="a")
+        u2 = User.objects.create_user("b", password="pw!12345", nickname="b")
+        Review.objects.create(restaurant=self.good, user=u1, rating=4, content="굿")
+        Review.objects.create(restaurant=self.good, user=u2, rating=3, content="괜찮")   # 평균 3.5
+        Review.objects.create(restaurant=self.soso, user=u1, rating=3, content="보통")   # 평균 3.0
+
+    def names(self, params=None):
+        res = self.client.get(reverse("restaurants:list"), params or {})
+        return {r.name for r in res.context["restaurants"]}
+
+    def test_default_excludes_bars_and_closed(self):
+        self.assertEqual(self.names(), {"맛집", "보통집", "리뷰없는집"})
+
+    def test_include_bars(self):
+        self.assertIn("호프집", self.names({"include_bars": "1"}))
+
+    def test_choosing_bar_category_shows_bars(self):
+        self.assertEqual(self.names({"category": "술집"}), {"호프집"})
+
+    def test_high_rated_only(self):
+        # 평균 3.5 이상 + 리뷰 1개 이상
+        self.assertEqual(self.names({"high_rated": "1"}), {"맛집"})
+
+    def test_random_pick_respects_filters(self):
+        res = self.client.get(reverse("restaurants:random"), {"high_rated": "1"})
+        self.assertTrue(res["Location"].startswith(reverse("restaurants:detail", args=[self.good.pk])))
+        self.assertIn("high_rated=1", res["Location"])  # 돌아갈 때 필터 유지
+
+    def test_closed_restaurant_detail_shows_notice(self):
+        res = self.client.get(reverse("restaurants:detail", args=[self.closed.pk]))
+        self.assertContains(res, "영업 중이 아닌 곳")
+
+
+class BadgeAndTagTest(TestCase):
+    def setUp(self):
+        from datetime import date
+        self.old = make_restaurant("노포집", d_lat=0.001, licensed_on=date(1995, 3, 1))
+        self.new = make_restaurant("새집", d_lat=0.002, licensed_on=date(2024, 3, 1))
+        self.model = make_restaurant("모범집", d_lat=0.003, is_excellent=True)
+        self.user = User.objects.create_user("jaeho", password="pw!12345", nickname="재호")
+        self.other = User.objects.create_user("other", password="pw!12345", nickname="다른사람")
+
+    def names(self, params):
+        res = self.client.get(reverse("restaurants:list"), params)
+        return {r.name for r in res.context["restaurants"]}
+
+    def test_old_shop(self):
+        self.assertTrue(self.old.is_old_shop)
+        self.assertFalse(self.new.is_old_shop)
+        self.assertFalse(make_restaurant("날짜없음").is_old_shop)
+
+    def test_badge_filters(self):
+        self.assertEqual(self.names({"badge": "old"}), {"노포집"})
+        self.assertEqual(self.names({"badge": "excellent"}), {"모범집"})
+        self.assertEqual(self.names({"badge": "any"}), {"노포집", "모범집"})
+        self.assertEqual(self.names({"badge": "이상한값"}), {"노포집", "새집", "모범집"})  # 잘못된 값은 무시
+
+    def test_review_tags_saved_and_replaced(self):
+        self.client.login(username="jaeho", password="pw!12345")
+        url = reverse("restaurants:review_save", args=[self.new.pk])
+        self.client.post(url, {"rating": 5, "content": "빨라요", "tags": ["fast", "solo"]})
+        review = Review.objects.get()
+        self.assertEqual(set(review.tags.values_list("tag", flat=True)), {"fast", "solo"})
+        self.client.post(url, {"rating": 4, "content": "수정", "tags": ["value"]})
+        self.assertEqual(list(review.tags.values_list("tag", flat=True)), ["value"])
+
+    def test_invalid_tag_rejected(self):
+        self.client.login(username="jaeho", password="pw!12345")
+        res = self.client.post(reverse("restaurants:review_save", args=[self.new.pk]),
+                               {"rating": 5, "content": "x", "tags": ["hack"]})
+        self.assertEqual(res.status_code, 200)
+        self.assertFalse(Review.objects.exists())
+
+    def test_tag_filter_and_counts_not_inflated(self):
+        r1 = Review.objects.create(restaurant=self.new, user=self.user, rating=5, content="a")
+        r2 = Review.objects.create(restaurant=self.new, user=self.other, rating=3, content="b")
+        for review, tags in ((r1, ["fast", "solo"]), (r2, ["fast"])):
+            for t in tags:
+                ReviewTag.objects.create(review=review, tag=t)
+
+        res = self.client.get(reverse("restaurants:list"), {"tag": "fast"})
+        found = res.context["restaurants"]
+        self.assertEqual([r.name for r in found], ["새집"])
+        # 키워드로 걸렀어도 리뷰 수·평균은 그대로여야 함 (JOIN으로 부풀려지지 않음)
+        self.assertEqual((found[0].review_count, found[0].rating_avg), (2, 4.0))
+        self.assertEqual(found[0].top_tags[0], (ReviewTag.LABELS["fast"], 2))
+
+    def test_detail_shows_tag_counts_and_badges(self):
+        review = Review.objects.create(restaurant=self.old, user=self.user, rating=5, content="a")
+        ReviewTag.objects.create(review=review, tag="no_wait")
+        res = self.client.get(reverse("restaurants:detail", args=[self.old.pk]))
+        self.assertContains(res, "웨이팅이 없어요")
+        self.assertContains(res, "년 노포")
+
+    def test_random_respects_badge(self):
+        res = self.client.get(reverse("restaurants:random"), {"badge": "excellent"})
+        self.assertTrue(res["Location"].startswith(reverse("restaurants:detail", args=[self.model.pk])))

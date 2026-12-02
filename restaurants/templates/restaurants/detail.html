@@ -12,6 +12,9 @@
   .box h3 { margin-top: 0; }
   .rating-choices ul { list-style: none; padding: 0; display: flex; gap: 12px; flex-wrap: wrap; }
   .rating-choices label { cursor: pointer; }
+  #id_rating, #id_tags { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 14px; }
+  .tag-choices p { margin: 8px 0 0; }
+  .tag-summary { margin-bottom: 8px; }
   textarea { width: 100%; padding: 8px; font-size: 14px; box-sizing: border-box; margin-top: 8px; }
   .reviews { list-style: none; padding: 0; }
   .reviews li { border-bottom: 1px solid #eee; padding: 10px 0; }
@@ -29,6 +32,7 @@
 
   <div class="title-row">
     <h2>{{ restaurant.name }}</h2>
+    <div>{% include "restaurants/_badges.html" with r=restaurant %}</div>
     {% if user.is_authenticated %}
       <form method="post" action="{% url 'restaurants:favorite_toggle' restaurant.pk %}">
         {% csrf_token %}
@@ -44,13 +48,16 @@
     {% endif %}
   </div>
   <p class="muted">
-    {{ restaurant.category_main }}{% if restaurant.category_detail %} · {{ restaurant.category_detail }}{% endif %}<br>
+    {{ restaurant.category_main }}{% if restaurant.category_detail and restaurant.category_detail != restaurant.category_main %} · {{ restaurant.category_detail }}{% endif %}<br>
     {{ restaurant.road_address|default:restaurant.address }}
     {% if restaurant.phone %} · {{ restaurant.phone }}{% endif %}<br>
     {% if location_status == "mine" %}내 위치에서{% else %}신촌역에서{% endif %}
     {{ distance }}m · 도보 약 {{ walk_min }}분
-    {% if restaurant.place_url %} · <a href="{{ restaurant.place_url }}" target="_blank" rel="noopener">카카오맵에서 보기</a>{% endif %}
+    {% if restaurant.place_url %} · <a href="{{ restaurant.place_url }}" target="_blank" rel="noopener">카카오맵에서 보기 (카카오 별점·사진)</a>{% endif %}
   </p>
+  {% if not restaurant.is_open %}
+    <p class="messages"><span class="muted">⚠️ 최근 공공데이터 기준으로 영업 중이 아닌 곳이에요.</span></p>
+  {% endif %}
 
   <div class="summary">
     {% if restaurant.review_count %}
@@ -61,6 +68,11 @@
     {% endif %}
     <span class="muted" title="리뷰 수가 적을 때 점수가 튀지 않도록 보정한 점수예요">추천 점수 {{ score|floatformat:2 }}</span>
   </div>
+  {% if tag_counts %}
+    <div class="tag-summary">
+      {% for label, n in tag_counts %}<span class="tag-chip">{{ label }} <b>{{ n }}</b></span>{% endfor %}
+    </div>
+  {% endif %}
   <p class="score-help">추천 점수는 리뷰가 적은 가게가 우연히 높은 평균을 받아 순위가 왜곡되지 않도록 전체 평균을 함께 반영한 점수예요 (평점순 정렬 기준).</p>
 
   {% if kakao_js_key %}<div id="map"></div>{% endif %}
@@ -74,6 +86,10 @@
         <input type="hidden" name="query" value="{{ query }}">
         {{ form.non_field_errors }}
         <div class="rating-choices">{{ form.rating.errors }}{{ form.rating }}</div>
+        <div class="tag-choices">
+          <p class="muted">{{ form.tags.label }}</p>
+          {{ form.tags.errors }}{{ form.tags }}
+        </div>
         {{ form.content.errors }}
         {{ form.content }}
         <button type="submit" class="btn-primary">{% if my_review %}수정하기{% else %}등록하기{% endif %}</button>
@@ -99,6 +115,7 @@
         <b>{{ review.user.nickname }}</b>
         <span class="muted">{{ review.created_at|date:"Y.m.d" }}{% if review.updated_at|date:"YmdHi" != review.created_at|date:"YmdHi" %} (수정됨){% endif %}</span>
         <p>{{ review.content }}</p>
+        {% for t in review.tags.all %}<span class="tag-chip">{{ t.get_tag_display }}</span>{% endfor %}
       </li>
     {% empty %}
       <li class="muted">아직 리뷰가 없어요.</li>

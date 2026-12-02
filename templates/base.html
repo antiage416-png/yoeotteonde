@@ -23,6 +23,11 @@
     select, button { padding: 6px 10px; font-size: 14px; }
     .btn-primary { background: #1a73e8; color: #fff; border: 0; border-radius: 6px; cursor: pointer; }
     .heart { color: #e5484d; }
+    .badge { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 10px; margin-left: 4px; vertical-align: middle; white-space: nowrap; }
+    .badge-excellent { background: #fff4d6; color: #8a5a00; }
+    .badge-centennial { background: #ede7f6; color: #4527a0; }
+    .badge-old { background: #e8f0e8; color: #2e5e2e; }
+    .tag-chip { display: inline-block; font-size: 12px; background: #f1f3f4; border-radius: 12px; padding: 2px 8px; margin: 2px 4px 2px 0; }
   </style>
   {% block extra_head %}{% endblock %}
 </head>
@@ -53,6 +58,10 @@
   {% endif %}
 
   {% block content %}{% endblock %}
+
+  <footer class="muted" style="margin-top:32px;border-top:1px solid #eee;padding-top:12px;font-size:12px;">
+    식당 정보: 행정안전부 「식품_일반음식점」·「모범음식점정보」, 소상공인시장진흥공단 「백년가게 지정리스트」(공공데이터포털, 이용허락범위 제한 없음) · 지도: 카카오맵
+  </footer>
 
   {% block scripts %}{% endblock %}
 </body>

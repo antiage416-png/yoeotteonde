@@ -1,18 +1,20 @@
 import random
+from datetime import date
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.db.models import Avg, Count, Sum
+from django.db.models import Avg, Count, Q, Sum
 from django.http import QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
+from .categories import BAR
 from .forms import ReviewForm
 from .geo import distance_m, meters_to_degrees
-from .models import Favorite, Restaurant, Review
+from .models import OLD_SHOP_YEARS, Favorite, Restaurant, Review, ReviewTag
 from .ratings import bayesian_score, global_mean
 
 # 기본 위치: 신촌역 (브라우저 위치를 못 받았거나 서비스 지역 밖일 때 사용)
@@ -25,6 +27,15 @@ EAT_MIN = 25            # 식사 시간
 WAIT_MIN = 10           # 주문 후 음식이 나오기까지
 WALK_M_PER_MIN = 67     # 걷는 속도: 시속 약 4km
 DETOUR = 1.3            # 실제 길은 직선보다 약 30% 더 멂
+
+MIN_RATING = 3.5        # "★3.5 이상만" 필터 기준 (우리 서비스 리뷰 평균)
+
+BADGE_CHOICES = [
+    ("any", "🏅🏛️🕰️ 인증 아무거나"),
+    ("excellent", "🏅 모범음식점"),
+    ("centennial", "🏛️ 백년가게"),
+    ("old", f"🕰️ {OLD_SHOP_YEARS}년 노포"),
+]
 
 
 def to_float(value, default):
@@ -71,20 +82,62 @@ def lunch_range(lunch_min):
     return one_way_min, one_way_min * WALK_M_PER_MIN / DETOUR
 
 
-def find_nearby(lat, lon, max_distance, category=""):
+def get_filters(params):
+    """주소창의 검색 조건 읽기 (목록 화면과 랜덤 추천이 함께 사용)"""
+    badge = params.get("badge", "")
+    tag = params.get("tag", "")
+    return {
+        "category": params.get("category", ""),
+        "include_bars": params.get("include_bars") == "1",
+        "high_rated": params.get("high_rated") == "1",
+        "badge": badge if badge in dict(BADGE_CHOICES) else "",
+        "tag": tag if tag in ReviewTag.LABELS else "",
+    }
+
+
+def old_shop_cutoff():
+    """노포 기준일: 오늘로부터 OLD_SHOP_YEARS년 전 (2월 29일이면 28일로)"""
+    today = date.today()
+    try:
+        return today.replace(year=today.year - OLD_SHOP_YEARS)
+    except ValueError:
+        return today.replace(year=today.year - OLD_SHOP_YEARS, day=28)
+
+
+def badge_q(badge):
+    old = Q(licensed_on__lte=old_shop_cutoff())
+    return {
+        "excellent": Q(is_excellent=True),
+        "centennial": Q(is_centennial=True),
+        "old": old,
+        "any": Q(is_excellent=True) | Q(is_centennial=True) | old,
+    }[badge]
+
+
+def find_nearby(lat, lon, max_distance, category="", include_bars=False, high_rated=False, badge="", tag=""):
     """
-    기준 위치에서 max_distance(m) 안의 식당 목록 (목록 화면과 랜덤 추천이 함께 사용)
+    기준 위치에서 max_distance(m) 안의 영업 중인 식당 목록 (목록 화면과 랜덤 추천이 함께 사용)
     각 식당에 distance, walk_min, score, review_count, rating_avg가 붙어서 나옴
     """
     # 1) DB에서 사각형 범위로 먼저 거르기 (전체를 다 계산하지 않도록)
     d_lat, d_lon = meters_to_degrees(max_distance, lat)
     qs = Restaurant.objects.filter(
+        is_open=True,
         lat__range=(lat - d_lat, lat + d_lat),
         lon__range=(lon - d_lon, lon + d_lon),
     )
     if category:
         qs = qs.filter(category_main=category)
+    elif not include_bars:
+        qs = qs.exclude(category_main=BAR)  # 점심 추천이라 술집은 기본 제외 (카테고리로 직접 고르면 표시)
+    if badge:
+        qs = qs.filter(badge_q(badge))
+    if tag:
+        # 리뷰 집계(Count)와 겹치지 않도록 JOIN 대신 서브쿼리로 거르기
+        qs = qs.filter(pk__in=ReviewTag.objects.filter(tag=tag).values("review__restaurant_id"))
     qs = with_review_stats(qs)
+    if high_rated:
+        qs = qs.filter(review_count__gte=1, rating_avg__gte=MIN_RATING)
 
     # 2) 남은 것만 정확한 거리 계산 + 베이지안 점수
     mean = global_mean()
@@ -99,6 +152,23 @@ def find_nearby(lat, lon, max_distance, category=""):
     return results
 
 
+def attach_top_tags(restaurants, limit=2):
+    """식당마다 가장 많이 받은 키워드를 붙이기 (리뷰 있는 식당만, 쿼리 1번)"""
+    reviewed = [r.pk for r in restaurants if r.review_count]
+    counts = {}
+    if reviewed:
+        rows = (
+            ReviewTag.objects.filter(review__restaurant_id__in=reviewed)
+            .values("review__restaurant_id", "tag")
+            .annotate(n=Count("id"))
+        )
+        for row in rows:
+            counts.setdefault(row["review__restaurant_id"], []).append((row["n"], row["tag"]))
+    for r in restaurants:
+        top = sorted(counts.get(r.pk, []), key=lambda x: (-x[0], x[1]))[:limit]
+        r.top_tags = [(ReviewTag.LABELS[tag], n) for n, tag in top]
+
+
 def favorite_ids(user):
     """로그인한 사용자가 찜한 식당 id 집합 (목록에서 ♥ 표시용, 쿼리 1번)"""
     if not user.is_authenticated:
@@ -109,11 +179,11 @@ def favorite_ids(user):
 def restaurant_list(request):
     lat, lon, location_status, user_lat, user_lon = get_location(request.GET)
     lunch_min = int(to_float(request.GET.get("lunch"), 60))
-    category = request.GET.get("category", "")
+    filters = get_filters(request.GET)
     sort = request.GET.get("sort", "distance")
 
     one_way_min, max_distance = lunch_range(lunch_min)
-    results = find_nearby(lat, lon, max_distance, category)
+    results = find_nearby(lat, lon, max_distance, **filters)
 
     if sort == "rating":
         # 리뷰 있는 곳 먼저 → 점수 높은 순 → 리뷰 많은 순 → 가까운 순
@@ -122,9 +192,11 @@ def restaurant_list(request):
     else:
         sort = "distance"
         results.sort(key=lambda r: r.distance)
+    attach_top_tags(results)
 
     categories = (
-        Restaurant.objects.values_list("category_main", flat=True)
+        Restaurant.objects.filter(is_open=True)
+        .values_list("category_main", flat=True)
         .distinct()
         .order_by("category_main")
     )
@@ -149,7 +221,14 @@ def restaurant_list(request):
     context = {
         "restaurants": results,
         "categories": categories,
-        "selected_category": category,
+        "selected_category": filters["category"],
+        "include_bars": filters["include_bars"],
+        "high_rated": filters["high_rated"],
+        "selected_badge": filters["badge"],
+        "selected_tag": filters["tag"],
+        "badge_choices": BADGE_CHOICES,
+        "tag_choices": ReviewTag.CHOICES,
+        "min_rating": MIN_RATING,
         "sort": sort,
         "lunch_min": lunch_min,
         "one_way_min": round(one_way_min, 1),
@@ -169,7 +248,7 @@ def restaurant_list(request):
 
 def restaurant_detail(request, pk, form=None):
     restaurant = get_object_or_404(with_review_stats(Restaurant.objects.all()), pk=pk)
-    reviews = restaurant.reviews.select_related("user")
+    reviews = restaurant.reviews.select_related("user").prefetch_related("tags")
     score = bayesian_score(restaurant.rating_sum or 0, restaurant.review_count, global_mean())
 
     # 목록에서 넘어온 위치가 있으면 도보 시간 표시
@@ -184,8 +263,15 @@ def restaurant_detail(request, pk, form=None):
         if form is None:
             form = ReviewForm(instance=my_review)
 
+    tag_counts = [
+        (ReviewTag.LABELS[row["tag"]], row["n"])
+        for row in ReviewTag.objects.filter(review__restaurant=restaurant)
+        .values("tag").annotate(n=Count("id")).order_by("-n", "tag")
+    ]
+
     context = {
         "restaurant": restaurant,
+        "tag_counts": tag_counts,
         "reviews": reviews,
         "score": score,
         "my_review": my_review,
@@ -221,6 +307,7 @@ def review_save(request, pk):
         review.restaurant = restaurant
         review.user = request.user
         review.save()
+        form.save_tags(review)
         messages.success(request, "리뷰를 수정했어요." if my_review else "리뷰를 등록했어요.")
         return redirect(detail_url(pk, request.POST.get("query", "")))
 
@@ -284,11 +371,10 @@ def random_pick(request):
     """
     lat, lon, _, _, _ = get_location(request.GET)
     lunch_min = int(to_float(request.GET.get("lunch"), 60))
-    category = request.GET.get("category", "")
     only_favorites = request.GET.get("only_favorites") == "1"
 
     _, max_distance = lunch_range(lunch_min)
-    candidates = find_nearby(lat, lon, max_distance, category)
+    candidates = find_nearby(lat, lon, max_distance, **get_filters(request.GET))
 
     if request.user.is_authenticated:
         disliked = set(
@@ -305,7 +391,7 @@ def random_pick(request):
     query = params.urlencode()
 
     if not candidates:
-        messages.error(request, "조건에 맞는 식당이 없어요. 점심시간이나 카테고리를 바꿔 보세요.")
+        messages.error(request, "조건에 맞는 식당이 없어요. 점심시간·카테고리·★필터를 바꿔 보세요.")
         url = reverse("restaurants:list")
         return redirect(f"{url}?{query}" if query else url)
 

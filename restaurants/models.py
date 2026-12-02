@@ -1,29 +1,63 @@
+from datetime import date
+
 from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
 
+OLD_SHOP_YEARS = 20  # 이 이상 영업한 곳을 '노포'로 표시
+
+
 class Restaurant(models.Model):
-    # 카카오 장소 ID: 중복 제거의 기준
-    kakao_id = models.CharField(max_length=20, unique=True)
+    """
+    식당 기본 정보: 행정안전부 일반음식점 인허가 공공데이터
+    카카오에서는 장소 ID와 링크만 저장 (카카오 운영정책상 검색 결과 영구 저장 금지)
+    """
+
+    # 공공데이터의 관리번호: 중복 제거·갱신의 기준
+    license_no = models.CharField("관리번호", max_length=50, unique=True)
 
     name = models.CharField(max_length=100)
-    category_main = models.CharField(max_length=30)                  # 예: 한식, 일식
-    category_detail = models.CharField(max_length=100, blank=True)   # 예: 찌개,전골
+    category_main = models.CharField(max_length=30)                  # 화면용 분류 (예: 한식, 중식, 술집)
+    category_detail = models.CharField(max_length=100, blank=True)   # 공공데이터 업태 원문 (예: 중국식)
     address = models.CharField(max_length=255, blank=True)           # 지번 주소
     road_address = models.CharField(max_length=255, blank=True)      # 도로명 주소
     phone = models.CharField(max_length=30, blank=True)
-    lon = models.FloatField()  # 경도 (카카오의 x)
-    lat = models.FloatField()  # 위도 (카카오의 y)
-    place_url = models.URLField(blank=True)  # 카카오맵 상세 페이지
+    lon = models.FloatField()  # 경도 (공공데이터 좌표를 변환한 값)
+    lat = models.FloatField()  # 위도
+    licensed_on = models.DateField("인허가일자", null=True, blank=True)
+    is_open = models.BooleanField("영업 중", default=True)  # 다시 수집했을 때 빠진 곳은 False
 
-    # 평점·리뷰 수는 따로 저장하지 않고 Review에서 계산 (값이 어긋나지 않도록)
+    # 인증 배지 (import_badges 명령으로 채움)
+    is_excellent = models.BooleanField("모범음식점", default=False)
+    is_centennial = models.BooleanField("백년가게", default=False)
+
+    # 카카오맵 연결 정보 (허용된 범위: 장소 ID와 URL만)
+    kakao_place_id = models.CharField(max_length=20, blank=True)
+    place_url = models.URLField(blank=True)
+    kakao_checked_at = models.DateTimeField(null=True, blank=True)  # 카카오 매칭을 시도한 시각
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
         return self.name
+
+    @property
+    def years_open(self):
+        """인허가일자부터 지금까지 몇 년째인지 (모르면 None)"""
+        if not self.licensed_on:
+            return None
+        today = date.today()
+        years = today.year - self.licensed_on.year
+        if (today.month, today.day) < (self.licensed_on.month, self.licensed_on.day):
+            years -= 1
+        return years
+
+    @property
+    def is_old_shop(self):
+        """노포: 같은 자리에서 OLD_SHOP_YEARS년 이상 영업"""
+        return (self.years_open or 0) >= OLD_SHOP_YEARS
 
 
 class Review(models.Model):
@@ -61,3 +95,38 @@ class Favorite(models.Model):
 
     def __str__(self):
         return f"{self.user} ♥ {self.restaurant.name}"
+
+
+class ReviewTag(models.Model):
+    """키워드 리뷰: 점심 식당 고를 때 궁금한 점을 리뷰마다 여러 개 선택"""
+
+    FAST = "fast"
+    SOLO = "solo"
+    VALUE = "value"
+    NO_WAIT = "no_wait"
+    GROUP = "group"
+    PORTION = "portion"
+    TASTY = "tasty"
+    CLEAN = "clean"
+    CHOICES = [
+        (FAST, "⚡ 음식이 빨리 나와요"),
+        (SOLO, "🙋 혼밥하기 좋아요"),
+        (VALUE, "💰 가성비가 좋아요"),
+        (NO_WAIT, "⏱️ 웨이팅이 없어요"),
+        (GROUP, "👥 단체로 가기 좋아요"),
+        (PORTION, "🍚 양이 많아요"),
+        (TASTY, "😋 맛있어요"),
+        (CLEAN, "✨ 매장이 깨끗해요"),
+    ]
+    LABELS = dict(CHOICES)
+
+    review = models.ForeignKey(Review, on_delete=models.CASCADE, related_name="tags")
+    tag = models.CharField(max_length=20, choices=CHOICES)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["review", "tag"], name="one_tag_per_review"),
+        ]
+
+    def __str__(self):
+        return self.get_tag_display()

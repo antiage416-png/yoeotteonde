@@ -1,0 +1,4 @@
+{% comment %}식당 인증 배지 (r = 식당){% endcomment %}
+{% if r.is_excellent %}<span class="badge badge-excellent" title="지자체가 지정한 모범음식점">🏅 모범음식점</span>{% endif %}
+{% if r.is_centennial %}<span class="badge badge-centennial" title="중소벤처기업부 지정 백년가게">🏛️ 백년가게</span>{% endif %}
+{% if r.is_old_shop %}<span class="badge badge-old" title="인허가일 {{ r.licensed_on|date:'Y.m.d' }}">🕰️ {{ r.years_open }}년 노포</span>{% endif %}
