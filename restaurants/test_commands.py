@@ -87,6 +87,14 @@ class ImportRestaurantsTest(TestCase):
         self.assertAlmostEqual(r0.lon, SINCHON[1], places=5)
         self.assertFalse(Restaurant.objects.filter(license_no__in=["FAR", "NOXY"]).exists())
 
+    def test_date_formats(self):
+        from datetime import date
+        from restaurants.management.commands.import_restaurants import to_date
+        for value in ("20050312", "2005-03-12", "2005.03.12", "20050312000000", 20050312):
+            self.assertEqual(to_date(value), date(2005, 3, 12), value)
+        self.assertIsNone(to_date(""))
+        self.assertIsNone(to_date(None))
+
     def test_category_mapping(self):
         self.assertEqual(to_category("중국식"), ("중식", "중국식"))
         self.assertEqual(to_category("호프/통닭"), ("술집", "호프/통닭"))

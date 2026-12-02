@@ -13,6 +13,7 @@ from django.views.decorators.http import require_POST
 
 from .categories import BAR
 from .forms import ReviewForm
+from .franchises import franchise_q
 from .geo import distance_m, meters_to_degrees
 from .models import OLD_SHOP_YEARS, Favorite, Restaurant, Review, ReviewTag
 from .ratings import bayesian_score, global_mean
@@ -34,7 +35,7 @@ BADGE_CHOICES = [
     ("any", "🏅🏛️🕰️ 인증 아무거나"),
     ("excellent", "🏅 모범음식점"),
     ("centennial", "🏛️ 백년가게"),
-    ("old", f"🕰️ {OLD_SHOP_YEARS}년 노포"),
+    ("old", f"🕰️ {OLD_SHOP_YEARS}년 넘은 식당 자리"),
 ]
 
 
@@ -96,7 +97,7 @@ def get_filters(params):
 
 
 def old_shop_cutoff():
-    """노포 기준일: 오늘로부터 OLD_SHOP_YEARS년 전 (2월 29일이면 28일로)"""
+    """'오래된 식당 자리' 기준일: 오늘로부터 OLD_SHOP_YEARS년 전 (2월 29일이면 28일로)"""
     today = date.today()
     try:
         return today.replace(year=today.year - OLD_SHOP_YEARS)
@@ -105,7 +106,7 @@ def old_shop_cutoff():
 
 
 def badge_q(badge):
-    old = Q(licensed_on__lte=old_shop_cutoff())
+    old = Q(licensed_on__lte=old_shop_cutoff()) & ~franchise_q()
     return {
         "excellent": Q(is_excellent=True),
         "centennial": Q(is_centennial=True),

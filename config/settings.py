@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
 import os
+import sys
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -142,3 +143,6 @@ LOGIN_URL = "accounts:login"
 LOGIN_REDIRECT_URL = "restaurants:list"
 LOGOUT_REDIRECT_URL = "restaurants:list"
 
+# 테스트할 때는 비밀번호 암호화를 가벼운 방식으로 (테스트 속도 향상, 실제 서비스에는 영향 없음)
+if "test" in sys.argv:
+    PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]

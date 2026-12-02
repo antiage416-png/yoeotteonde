@@ -5,14 +5,33 @@
 - api.odcloud.kr 형식(data 배열)                        : 백년가게 같은 파일데이터 자동변환 API
 """
 import os
+import sys
 import time
 from urllib.parse import unquote
 
 import requests
 from django.core.management.base import CommandError
 
+from .progress import Progress
+
 SLEEP_SEC = 0.1
 TIMEOUT_SEC = 60  # 전국 데이터에서 조건으로 거르는 요청은 응답이 느릴 수 있음
+
+
+_output = None  # 진행 바·알림을 쓸 곳 (명령에서 use_output으로 지정, 테스트에서는 StringIO로 받아짐)
+
+
+def use_output(stream):
+    global _output
+    _output = stream
+
+
+def _stream():
+    return _output or sys.stdout
+
+
+def _log(message):
+    _stream().write(message + "\n")
 
 
 def service_key():
@@ -61,8 +80,9 @@ def check_gateway_error(data, status_code, what):
         raise CommandError(f"[{what}] 공공데이터포털 응답 오류(HTTP {status_code}): {str(data)[:300]}")
 
 
-def _get_json(session, url, params, what, retries=3):
+def _get_json(session, url, params, what, retries=3, log=None):
     """요청 1번. 서버가 바쁘면(시간 초과 등) 조금씩 더 기다렸다가 retries번까지 다시 시도"""
+    log = log or _log
     last_error = None
     for attempt in range(retries):
         time.sleep(SLEEP_SEC)
@@ -83,7 +103,7 @@ def _get_json(session, url, params, what, retries=3):
         except (requests.RequestException, ServerBusyError) as e:
             last_error = e
             name = type(e).__name__ if isinstance(e, requests.RequestException) else "서버 응답 지연"
-            print(f"  [{what}] {name}, {attempt + 1}/{retries}번째 실패 → 잠시 후 다시 시도")
+            log(f"  ⚠ [{what}] {name}, {attempt + 1}/{retries}번째 실패 → 잠시 후 다시 시도")
             time.sleep(3 * (attempt + 1))
     raise ServerBusyError(f"[{what}] 서버가 계속 응답하지 않아요 ({str(last_error)[:200]})")
 
@@ -117,38 +137,52 @@ def _items(body):
     return [item] if isinstance(item, dict) else item  # 결과가 1개면 객체로 오는 경우 대비
 
 
+RECOVER_AFTER = 10  # 작은 크기로 이만큼 연속 성공하면 다시 크게 받아 보기
+
+
 def fetch_all(session, url, params, what):
     """
     apis.data.go.kr 형식 API를 모든 페이지에 걸쳐 가져오기. (결과 목록, 요청 횟수)
-    서버가 시간 초과로 답을 못 하면 한 페이지 크기를 100 → 50 → 25 → 5 로 줄여 가며 이어서 받는다.
+    - 서버가 시간 초과로 답을 못 하면 한 페이지 크기를 100 → 50 → 25 → 5 로 줄여 가며 이어서 받음
+    - 작은 크기로 잘 받아지면 다시 큰 크기로 올려서 시간 절약
+    - 진행 상황은 한 줄 진행 바로 실시간 표시
     """
-    results, requests_made, size_index, total = [], 0, 0, None
+    results, requests_made, size_index, streak = [], 0, 0, 0
+    bar = Progress(what, stream=_stream())
     while True:
         size = PAGE_SIZES[size_index]
         page = len(results) // size + 1  # 지금까지 받은 개수에서 이어서
         try:
             data = _get_json(session, url, {**params, "serviceKey": service_key(),
-                                             "pageNo": page, "numOfRows": size, "returnType": "json"}, what)
+                                             "pageNo": page, "numOfRows": size, "returnType": "json"},
+                             what, log=bar.log)
         except ServerBusyError:
             if size_index + 1 >= len(PAGE_SIZES):
+                bar.finish()
                 raise
-            size_index += 1
-            print(f"  [{what}] 한 번에 받는 개수를 {PAGE_SIZES[size_index]}개로 줄여서 이어 받을게요")
+            size_index, streak = size_index + 1, 0
+            bar.log(f"  ⚠ [{what}] 한 번에 받는 개수를 {PAGE_SIZES[size_index]}개로 줄여서 이어 받을게요")
             continue
         requests_made += 1
         response = data.get("response", data)
         header = response.get("header", {})
         if str(header.get("resultCode", "00")) not in ("00", "0"):
+            bar.finish()
             raise CommandError(f"[{what}] 공공데이터포털 오류: {header.get('resultCode')} {header.get('resultMsg')}")
         body = response.get("body", {})
         item = _items(body)
         results.extend(item)
-
         total = int(body.get("totalCount") or 0)
-        if requests_made == 1 or requests_made % 10 == 0:
-            print(f"  [{what}] {len(results)}/{total}건 받는 중…")
+        bar.update(len(results), total, extra=f"한 번에 {size}개")
+
         if len(results) >= total or not item:
+            bar.finish()
             return results, requests_made
+
+        # 작은 크기로 계속 잘 되면 한 단계 큰 크기로 (이어 받기 위치가 나누어떨어질 때만)
+        streak += 1
+        if size_index > 0 and streak >= RECOVER_AFTER and len(results) % PAGE_SIZES[size_index - 1] == 0:
+            size_index, streak = size_index - 1, 0
 
 
 def fetch_odcloud(session, url, what, per_page=1000):

@@ -55,6 +55,11 @@
     {{ distance }}m · 도보 약 {{ walk_min }}분
     {% if restaurant.place_url %} · <a href="{{ restaurant.place_url }}" target="_blank" rel="noopener">카카오맵에서 보기 (카카오 별점·사진)</a>{% endif %}
   </p>
+  {% if restaurant.is_old_shop %}
+    <p class="muted">🕰️ 이 자리는 {{ restaurant.licensed_on|date:"Y년 n월" }}에 음식점 허가를 받았어요 ({{ restaurant.years_open }}년째).
+      인수·양도되어도 허가가 이어지기 때문에 지금 가게가 그때부터 영업했는지는 확실하지 않아요.
+      가 보셨다면 리뷰에 <b>"🕰️ 오래된 단골집이에요"</b>를 골라 알려 주세요!</p>
+  {% endif %}
   {% if not restaurant.is_open %}
     <p class="messages"><span class="muted">⚠️ 최근 공공데이터 기준으로 영업 중이 아닌 곳이에요.</span></p>
   {% endif %}

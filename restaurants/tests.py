@@ -267,6 +267,21 @@ class BadgeAndTagTest(TestCase):
         self.assertFalse(self.new.is_old_shop)
         self.assertFalse(make_restaurant("날짜없음").is_old_shop)
 
+    def test_franchise_is_not_old_shop(self):
+        from datetime import date
+        franchise = make_restaurant("이디야", d_lat=0.004, licensed_on=date(1977, 6, 9))
+        self.assertFalse(franchise.is_old_shop)  # 1977년 허가 자리라도 체인점이면 배지 없음
+        res = self.client.get(reverse("restaurants:list"), {"badge": "old"})
+        self.assertNotIn("이디야", {r.name for r in res.context["restaurants"]})
+
+    def test_regular_keyword(self):
+        self.client.login(username="jaeho", password="pw!12345")
+        self.client.post(reverse("restaurants:review_save", args=[self.old.pk]),
+                         {"rating": 5, "content": "30년 단골", "tags": ["regular"]})
+        self.assertEqual(list(ReviewTag.objects.values_list("tag", flat=True)), ["regular"])
+        res = self.client.get(reverse("restaurants:list"), {"tag": "regular"})
+        self.assertEqual([r.name for r in res.context["restaurants"]], ["노포집"])
+
     def test_badge_filters(self):
         self.assertEqual(self.names({"badge": "old"}), {"노포집"})
         self.assertEqual(self.names({"badge": "excellent"}), {"모범집"})
@@ -308,7 +323,7 @@ class BadgeAndTagTest(TestCase):
         ReviewTag.objects.create(review=review, tag="no_wait")
         res = self.client.get(reverse("restaurants:detail", args=[self.old.pk]))
         self.assertContains(res, "웨이팅이 없어요")
-        self.assertContains(res, "년 노포")
+        self.assertContains(res, "넘은 자리")
 
     def test_random_respects_badge(self):
         res = self.client.get(reverse("restaurants:random"), {"badge": "excellent"})

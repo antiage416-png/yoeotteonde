@@ -4,8 +4,10 @@ from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
+from .franchises import is_franchise
 
-OLD_SHOP_YEARS = 20  # 이 이상 영업한 곳을 '노포'로 표시
+
+OLD_SHOP_YEARS = 20  # 인허가일로부터 이 이상 지난 '오래된 식당 자리'를 표시
 
 
 class Restaurant(models.Model):
@@ -56,8 +58,11 @@ class Restaurant(models.Model):
 
     @property
     def is_old_shop(self):
-        """노포: 같은 자리에서 OLD_SHOP_YEARS년 이상 영업"""
-        return (self.years_open or 0) >= OLD_SHOP_YEARS
+        """
+        OLD_SHOP_YEARS년 넘은 식당 자리 (인허가일 기준, 체인점 제외)
+        ※ 인수·양도(영업자 지위승계)해도 인허가일은 그대로라 '같은 주인·같은 가게'라는 보장은 없음
+        """
+        return (self.years_open or 0) >= OLD_SHOP_YEARS and not is_franchise(self.name)
 
 
 class Review(models.Model):
@@ -108,6 +113,7 @@ class ReviewTag(models.Model):
     PORTION = "portion"
     TASTY = "tasty"
     CLEAN = "clean"
+    REGULAR = "regular"
     CHOICES = [
         (FAST, "⚡ 음식이 빨리 나와요"),
         (SOLO, "🙋 혼밥하기 좋아요"),
@@ -117,6 +123,7 @@ class ReviewTag(models.Model):
         (PORTION, "🍚 양이 많아요"),
         (TASTY, "😋 맛있어요"),
         (CLEAN, "✨ 매장이 깨끗해요"),
+        (REGULAR, "🕰️ 오래된 단골집이에요"),
     ]
     LABELS = dict(CHOICES)
 

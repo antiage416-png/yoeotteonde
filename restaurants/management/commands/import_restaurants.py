@@ -11,6 +11,7 @@
 - 관리번호 기준으로 있으면 갱신, 없으면 추가 (여러 번 실행해도 중복 없음)
 - 이번 수집에서 빠진 식당(폐업 등)은 is_open=False 로 표시해 목록에서 제외
 """
+import re
 from datetime import datetime
 
 import requests
@@ -20,7 +21,7 @@ from pyproj import Transformer
 from restaurants.categories import to_category
 from restaurants.geo import distance_m
 from restaurants.models import Restaurant
-from restaurants.public_data import ServerBusyError, district_code, fetch_all, service_key
+from restaurants.public_data import ServerBusyError, district_code, fetch_all, service_key, use_output
 
 API_URL = "https://apis.data.go.kr/1741000/general_restaurants/info"
 OPEN_STATUS_CODE = "01"    # 영업상태코드: 01 = 영업/정상
@@ -47,9 +48,14 @@ def to_lat_lon(x, y):
 
 
 def to_date(value):
+    """
+    날짜 문자열 → date. 형식이 데이터마다 달라서 숫자만 뽑아 앞 8자리(YYYYMMDD)로 읽는다.
+    예: '20050312', '2005-03-12', '2005.03.12', '20050312000000' → 2005-03-12
+    """
+    digits = re.sub(r"\D", "", str(value or ""))[:8]
     try:
-        return datetime.strptime(value, "%Y%m%d").date()
-    except (TypeError, ValueError):
+        return datetime.strptime(digits, "%Y%m%d").date()
+    except ValueError:
         return None
 
 
@@ -66,6 +72,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        use_output(self.stdout._out)  # 진행 바를 이 명령의 출력으로
         service_key()  # 키가 없으면 여기서 바로 안내
 
         center_lat, center_lon, radius = options["lat"], options["lon"], options["radius"]
@@ -76,7 +83,7 @@ class Command(BaseCommand):
         rows = []
         for district in districts:
             got = self.fetch_district(district)
-            self.stdout.write(f"  {district}: 영업 중 {len(got)}곳")
+            self.stdout.write(f"  → {district}: 영업 중 {len(got):,}곳")
             rows.extend(got)
 
         # 반경 안의 식당만 남기기
@@ -101,6 +108,13 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(
             f"저장 완료: 새로 추가 {created}곳, 갱신 {updated}곳, 영업 종료 처리 {closed}곳"
         ))
+        # 인허가일자(노포 배지에 사용)가 제대로 읽혔는지 확인
+        dated = sum(1 for row, _, _ in inside if to_date(row.get("LCPMT_YMD")))
+        self.stdout.write(f"인허가일자 읽힘: {dated}/{len(inside)}곳")
+        if inside and not dated:
+            sample = inside[0][0]
+            date_fields = {k: v for k, v in sample.items() if "YMD" in k or "DATE" in k.upper()}
+            self.stdout.write(self.style.WARNING(f"  인허가일자를 읽지 못했어요. 날짜 관련 원본 값: {date_fields}"))
         self.stdout.write("다음 단계: python manage.py match_kakao_places (카카오맵 링크 연결)")
 
     def fetch_district(self, district):

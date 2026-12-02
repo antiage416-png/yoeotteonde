@@ -17,9 +17,9 @@ import requests
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from restaurants.matching import district, find_match
+from restaurants.matching import district, find_match, is_same_name
 from restaurants.models import Restaurant
-from restaurants.public_data import district_code, fetch_all, fetch_odcloud, service_key
+from restaurants.public_data import district_code, fetch_all, fetch_odcloud, service_key, use_output
 
 EXCELLENT_URL = "https://apis.data.go.kr/1741000/excellent_restaurant_info/info"
 # 백년가게 2026.08.20 기준 데이터 (매년 새 버전이 나오면 주소의 uddi 부분만 바꾸면 됨)
@@ -40,6 +40,7 @@ class Command(BaseCommand):
     help = "모범음식점·백년가게 배지를 가져와 우리 식당에 표시합니다."
 
     def handle(self, *args, **options):
+        use_output(self.stdout._out)  # 진행 바를 이 명령의 출력으로
         service_key()
         session = requests.Session()
         restaurants = list(Restaurant.objects.filter(is_open=True))
@@ -69,10 +70,18 @@ class Command(BaseCommand):
         all_rows = fetch_odcloud(session, CENTENNIAL_URL, "백년가게")
         local = [r for r in all_rows if "서울" in (r.get("업체주소") or "") and district(r.get("업체주소")) in gus]
         centennial_ids = set()
+        all_open = list(Restaurant.objects.filter(is_open=True))
         for row in local:
-            r = find_match(row.get("업체명"), row.get("업체주소"), restaurants)
+            name, address = row.get("업체명"), row.get("업체주소")
+            r = find_match(name, address, restaurants)
             if r:
                 centennial_ids.add(r.pk)
+                continue
+            # 왜 연결이 안 됐는지 알려주기 (음식점이 아니거나, 반경 밖이거나, 이름이 다르거나)
+            similar = [x for x in all_open if is_same_name(name, x.name)]
+            reason = (f"이름 같은 식당은 있지만 주소가 달라요: {similar[0].road_address}" if similar
+                      else "우리 식당 목록(신촌역 1km 일반음식점)에 같은 이름이 없어요")
+            self.stdout.write(f"    · 연결 안 됨: {name} ({address}) → {reason}")
         self.stdout.write(f"백년가게: 전국 {len(all_rows)}곳 중 두 구 {len(local)}곳 → 우리 식당 {len(centennial_ids)}곳 연결")
 
         # 3) 한 번에 반영 (중간에 실패하면 이전 상태 유지)

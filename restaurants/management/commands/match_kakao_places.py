@@ -19,6 +19,7 @@ from django.utils import timezone
 
 from restaurants.matching import is_same_name
 from restaurants.models import Restaurant
+from restaurants.progress import Progress
 
 API_URL = "https://dapi.kakao.com/v2/local/search/keyword.json"
 SEARCH_RADIUS_M = 200   # 우리 좌표 주변 이 반경 안에서 검색
@@ -49,6 +50,7 @@ class Command(BaseCommand):
         self.stdout.write(f"확인할 식당 {len(targets)}곳")
 
         matched, distances = 0, []
+        self.bar = Progress("카카오맵 연결", total=len(targets), stream=self.stdout._out)
         for i, r in enumerate(targets, 1):
             doc = self.search(session, r)
             r.kakao_checked_at = timezone.now()
@@ -61,8 +63,8 @@ class Command(BaseCommand):
                 r.kakao_place_id = ""
                 r.place_url = ""
             r.save(update_fields=["kakao_place_id", "place_url", "kakao_checked_at", "updated_at"])
-            if i % 100 == 0:
-                self.stdout.write(f"  {i}/{len(targets)} 진행 중… (연결 {matched}곳)")
+            self.bar.update(i, extra=f"연결 {matched}곳")
+        self.bar.finish()
 
         self.stdout.write(self.style.SUCCESS(f"완료: {len(targets)}곳 중 {matched}곳 카카오맵 연결"))
         if distances:
@@ -80,7 +82,7 @@ class Command(BaseCommand):
                 raise CommandError(f"카카오 인증 오류({res.status_code}): 키 또는 카카오맵 사용 설정을 확인하세요.")
             time.sleep(2 ** attempt)
         else:
-            self.stdout.write(self.style.WARNING(f"  '{r.name}' 검색 실패({res.status_code}), 건너뜀"))
+            self.bar.log(f"  ⚠ '{r.name}' 검색 실패({res.status_code}), 건너뜀")
             return None
 
         # 응답에서 필요한 값(이름 비교·거리)만 잠깐 쓰고, 저장은 ID·URL만
