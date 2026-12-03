@@ -128,7 +128,10 @@ python manage.py runserver
 ```
 `http://127.0.0.1:8000` 접속
 
-### 4. 테스트
+### 4. 배포
+[PythonAnywhere 배포 안내](docs/DEPLOY_PYTHONANYWHERE.md) — 운영 설정은 `.env`의 `DJANGO_DEBUG`, `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS`로 분리
+
+### 5. 테스트
 ```powershell
 python manage.py test
 ```

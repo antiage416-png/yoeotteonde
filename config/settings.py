@@ -13,6 +13,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 import os
 import sys
 from pathlib import Path
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -23,13 +24,34 @@ load_dotenv(BASE_DIR / ".env")
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-z)-6sxtoowb)pn6hqhwg05&@&3wozy(n08os@@e#f3p_0_+pws'
+def env_bool(name, default=False):
+    return os.getenv(name, str(default)).strip().lower() in ("1", "true", "yes", "on")
 
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
 
-ALLOWED_HOSTS = []
+def env_list(name, default=""):
+    return [v.strip() for v in os.getenv(name, default).split(",") if v.strip()]
+
+
+# 개발(내 PC): .env에 아무것도 없으면 DEBUG=True로 동작
+# 운영(서버): .env에 DJANGO_DEBUG=False, DJANGO_SECRET_KEY, DJANGO_ALLOWED_HOSTS 등을 넣음
+DEBUG = env_bool("DJANGO_DEBUG", True)
+
+SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
+if not SECRET_KEY:
+    if not DEBUG:
+        raise ImproperlyConfigured("운영 환경에서는 .env에 DJANGO_SECRET_KEY를 꼭 넣어야 해요.")
+    SECRET_KEY = "django-insecure-dev-only-key-do-not-use-in-production"  # 내 PC 개발용
+
+ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "127.0.0.1,localhost")
+CSRF_TRUSTED_ORIGINS = env_list("DJANGO_CSRF_TRUSTED_ORIGINS")  # 예: https://사용자이름.pythonanywhere.com
+
+if not DEBUG:
+    # HTTPS에서만 로그인·CSRF 쿠키를 보냄 (PythonAnywhere의 Force HTTPS와 함께 사용)
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_HSTS_SECONDS = 60 * 60 * 24  # 처음엔 하루로 짧게 (문제없으면 늘리기)
+    SECURE_REFERRER_POLICY = "same-origin"
 
 
 # Application definition
@@ -121,6 +143,7 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
 STATIC_URL = 'static/'
+STATIC_ROOT = BASE_DIR / "staticfiles"  # collectstatic이 모으는 곳 (서버에서 /static/으로 연결)
 
 
 # Email
@@ -146,3 +169,14 @@ LOGOUT_REDIRECT_URL = "restaurants:list"
 # 테스트할 때는 비밀번호 암호화를 가벼운 방식으로 (테스트 속도 향상, 실제 서비스에는 영향 없음)
 if "test" in sys.argv:
     PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
+
+if not DEBUG:
+    # 이 서비스는 메일을 보내지 않지만, 운영 환경 점검(check --deploy)에서 개발용 메일 설정을 막으므로 SMTP로 지정
+    MAILERS = {"default": {"BACKEND": "django.core.mail.backends.smtp.EmailBackend"}}
+    SILENCED_SYSTEM_CHECKS = [
+        # HTTPS 강제는 PythonAnywhere 웹 설정의 'Force HTTPS'로 처리 (Django에서 또 하면 무한 리다이렉트 위험)
+        "security.W008",
+        # *.pythonanywhere.com의 다른 하위 도메인은 우리 것이 아니므로 includeSubDomains·preload를 켜지 않음
+        "security.W005",
+        "security.W021",
+    ]

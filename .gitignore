@@ -13,3 +13,5 @@ db.sqlite3
 
 # 수집한 원본 데이터
 data/raw/
+# collectstatic 결과 (서버에서 생성)
+staticfiles/
