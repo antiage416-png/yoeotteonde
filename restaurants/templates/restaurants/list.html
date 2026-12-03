@@ -170,7 +170,7 @@
   </script>
 
   {% if kakao_js_key %}
-  <script src="https://dapi.kakao.com/v2/maps/sdk.js?appkey={{ kakao_js_key }}&autoload=false"></script>
+  <script src="https://dapi.kakao.com/v2/maps/sdk.js?appkey={{ kakao_js_key }}&autoload=false&libraries=clusterer"></script>
   <script>
     kakao.maps.load(function () {
       const data = JSON.parse(document.getElementById("map-data").textContent);
@@ -194,10 +194,19 @@
       // 식당 마커 + 클릭하면 정보창
       const infowindow = new kakao.maps.InfoWindow({ removable: true });
       const markers = data.places.map(function (p) {
-        const marker = new kakao.maps.Marker({ map: map, position: new kakao.maps.LatLng(p.lat, p.lon) });
+        const marker = new kakao.maps.Marker({ position: new kakao.maps.LatLng(p.lat, p.lon) });
         kakao.maps.event.addListener(marker, "click", function () { openInfo(p, marker); });
         return marker;
       });
+
+      // 가까운 마커는 숫자 원 하나로 묶어서 표시 (확대하면 풀림) → 화면이 덜 복잡하고 지도도 빨라짐
+      const clusterer = new kakao.maps.MarkerClusterer({
+        map: map,
+        averageCenter: true,   // 묶인 마커들의 가운데에 숫자 표시
+        minLevel: 4,           // 지도 레벨 4 이상(더 넓게 볼 때)부터 묶기
+        disableClickZoom: false,
+      });
+      clusterer.addMarkers(markers);
 
       function openInfo(p, marker) {
         const box = document.createElement("div");
@@ -217,8 +226,15 @@
       document.querySelectorAll(".show-on-map").forEach(function (el) {
         el.addEventListener("click", function () {
           const i = Number(el.dataset.index);
+          // 묶여 있으면 마커가 안 보이므로 충분히 확대해서 이동하고,
+          // 지도가 다 움직인 뒤(idle) 마커가 풀려 보일 때 정보창 열기
+          const onIdle = function () {
+            kakao.maps.event.removeListener(map, "idle", onIdle);
+            openInfo(data.places[i], markers[i]);
+          };
+          kakao.maps.event.addListener(map, "idle", onIdle);
+          if (map.getLevel() > 3) map.setLevel(3);
           map.panTo(markers[i].getPosition());
-          openInfo(data.places[i], markers[i]);
           window.scrollTo({ top: 0, behavior: "smooth" });
         });
       });

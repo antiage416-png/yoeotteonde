@@ -1,7 +1,8 @@
 # PythonAnywhere 배포 안내 (무료 Beginner 계정)
 
-> 아래의 `USERNAME`은 PythonAnywhere 사용자 이름으로 바꿔서 입력하세요.
-> 서비스 주소: `https://USERNAME.pythonanywhere.com`
+> PythonAnywhere 사용자 이름: `BaekJaeho`
+> - 폴더 경로는 대소문자 그대로: `/home/BaekJaeho/...`
+> - 사이트 주소는 소문자: `https://baekjaeho.pythonanywhere.com`
 
 ## 전체 흐름
 
@@ -61,8 +62,8 @@ nano .env
 ```
 DJANGO_DEBUG=False
 DJANGO_SECRET_KEY=위에서_만든_값
-DJANGO_ALLOWED_HOSTS=USERNAME.pythonanywhere.com
-DJANGO_CSRF_TRUSTED_ORIGINS=https://USERNAME.pythonanywhere.com
+DJANGO_ALLOWED_HOSTS=baekjaeho.pythonanywhere.com
+DJANGO_CSRF_TRUSTED_ORIGINS=https://baekjaeho.pythonanywhere.com
 KAKAO_JS_KEY=카카오_JavaScript_키
 ```
 
@@ -93,23 +94,23 @@ PythonAnywhere → **Web** → **Add a new web app**
 
 | 항목 | 값 |
 |---|---|
-| Source code | `/home/USERNAME/yoeotteonde` |
-| Working directory | `/home/USERNAME/yoeotteonde` |
-| Virtualenv | `/home/USERNAME/.virtualenvs/yoeotteonde` |
+| Source code | `/home/BaekJaeho/yoeotteonde` |
+| Working directory | `/home/BaekJaeho/yoeotteonde` |
+| Virtualenv | `/home/BaekJaeho/.virtualenvs/yoeotteonde` |
 | Static files: URL | `/static/` |
-| Static files: Directory | `/home/USERNAME/yoeotteonde/staticfiles` |
+| Static files: Directory | `/home/BaekJaeho/yoeotteonde/staticfiles` |
 | Force HTTPS | **Enabled** |
 
 ### 5-2. WSGI 파일 수정
 
-Web 탭 **Code** 영역의 `WSGI configuration file` 링크(`/var/www/USERNAME_pythonanywhere_com_wsgi.py`)를 열어 **내용을 전부 지우고** 아래로 바꾼 뒤 저장합니다.
+Web 탭 **Code** 영역의 `WSGI configuration file` 링크(`/var/www/baekjaeho_pythonanywhere_com_wsgi.py`)를 열어 **내용을 전부 지우고** 아래로 바꾼 뒤 저장합니다.
 (프로젝트 안의 `config/wsgi.py`가 아니라 이 파일을 고쳐야 합니다)
 
 ```python
 import os
 import sys
 
-path = "/home/USERNAME/yoeotteonde"
+path = "/home/BaekJaeho/yoeotteonde"
 if path not in sys.path:
     sys.path.insert(0, path)
 
@@ -122,21 +123,21 @@ application = get_wsgi_application()
 
 ### 5-3. Reload
 
-Web 탭 맨 위의 초록색 **Reload** 버튼 → `https://USERNAME.pythonanywhere.com` 접속
+Web 탭 맨 위의 초록색 **Reload** 버튼 → `https://baekjaeho.pythonanywhere.com` 접속
 
 ## 6. 카카오 지도 도메인 등록
 
 developers.kakao.com → `요어떤데` 앱 → **앱 키 → JavaScript 키 → JavaScript SDK 도메인**에 추가:
 
 ```
-https://USERNAME.pythonanywhere.com
+https://baekjaeho.pythonanywhere.com
 ```
 
 ---
 
 ## 문제가 생기면
 
-- Web 탭의 **Error log**를 확인하세요 (`/var/log/USERNAME.pythonanywhere.com.error.log`).
+- Web 탭의 **Error log**를 확인하세요 (`/var/log/baekjaeho.pythonanywhere.com.error.log`).
 - `DisallowedHost` → `.env`의 `DJANGO_ALLOWED_HOSTS` 주소 확인
 - CSS가 안 나옴 → Static files 설정과 `collectstatic` 실행 여부 확인
 - 지도가 안 나옴 → 카카오 콘솔 도메인 등록, `.env`의 `KAKAO_JS_KEY` 확인

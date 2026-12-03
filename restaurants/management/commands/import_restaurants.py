@@ -19,6 +19,7 @@ from django.core.management.base import BaseCommand, CommandError
 from pyproj import Transformer
 
 from restaurants.categories import to_category
+from restaurants.dedupe import merge_duplicates
 from restaurants.geo import distance_m
 from restaurants.models import Restaurant
 from restaurants.public_data import ServerBusyError, district_code, fetch_all, service_key, use_output
@@ -108,6 +109,8 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(
             f"저장 완료: 새로 추가 {created}곳, 갱신 {updated}곳, 영업 종료 처리 {closed}곳"
         ))
+        groups, hidden = merge_duplicates()
+        self.stdout.write(f"중복 정리: {groups}묶음, 숨긴 식당 {hidden}곳")
         # 인허가일자(노포 배지에 사용)가 제대로 읽혔는지 확인
         dated = sum(1 for row, _, _ in inside if to_date(row.get("LCPMT_YMD")))
         self.stdout.write(f"인허가일자 읽힘: {dated}/{len(inside)}곳")
@@ -158,6 +161,7 @@ class Command(BaseCommand):
                     "lon": lon,
                     "licensed_on": to_date(row.get("LCPMT_YMD")),
                     "is_open": True,
+                    "duplicate_of": None,  # 중복 여부는 저장 후 다시 판단
                 },
             )
             if is_new:

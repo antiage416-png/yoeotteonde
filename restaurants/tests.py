@@ -11,7 +11,7 @@ SINCHON = {"lat": 37.555134, "lon": 126.936893}
 
 def make_restaurant(name, d_lat=0.0, **kwargs):
     return Restaurant.objects.create(
-        license_no=name, name=name, category_main=kwargs.pop("category", "한식"),
+        license_no=kwargs.pop("license_no", name), name=name, category_main=kwargs.pop("category", "한식"),
         lat=SINCHON["lat"] + d_lat, lon=SINCHON["lon"], **kwargs,
     )
 
@@ -328,3 +328,44 @@ class BadgeAndTagTest(TestCase):
     def test_random_respects_badge(self):
         res = self.client.get(reverse("restaurants:random"), {"badge": "excellent"})
         self.assertTrue(res["Location"].startswith(reverse("restaurants:detail", args=[self.model.pk])))
+
+
+class DedupeTest(TestCase):
+    def setUp(self):
+        from datetime import date
+        self.etc = make_restaurant("버거옥", license_no="B1", category="기타", licensed_on=date(2024, 11, 19))
+        self.real = make_restaurant("버거옥", license_no="B2", category="양식", licensed_on=date(2024, 11, 8))
+        self.far = make_restaurant("버거옥", license_no="B3", d_lat=0.003, category="양식")  # 약 330m 떨어진 다른 지점
+        self.old = make_restaurant("고기랑", license_no="G1", category="일식", licensed_on=date(1991, 1, 16))
+        self.new = make_restaurant("고기랑", license_no="G2", category="일식", licensed_on=date(2018, 8, 2))
+        self.user = User.objects.create_user("jaeho", password="pw!12345", nickname="재호")
+
+    def test_merge_keeps_specific_category_and_hides_duplicate(self):
+        from restaurants.dedupe import merge_duplicates
+        Review.objects.create(restaurant=self.etc, user=self.user, rating=5, content="중복 쪽 리뷰")
+        Favorite.objects.create(restaurant=self.etc, user=self.user)
+
+        groups, hidden = merge_duplicates()
+        self.assertEqual((groups, hidden), (2, 2))
+
+        self.etc.refresh_from_db()
+        self.assertEqual((self.etc.is_open, self.etc.duplicate_of_id), (False, self.real.pk))  # '기타' 쪽을 숨김
+        self.assertTrue(Restaurant.objects.get(pk=self.far.pk).is_open)                       # 멀리 있는 지점은 그대로
+        self.assertEqual(Review.objects.get().restaurant_id, self.real.pk)                     # 리뷰·찜은 대표로 이동
+        self.assertEqual(Favorite.objects.get().restaurant_id, self.real.pk)
+
+        kept = Restaurant.objects.get(name="고기랑", is_open=True)
+        self.assertEqual(kept.pk, self.new.pk)                       # 더 최근 인허가가 대표
+        self.assertEqual(kept.licensed_on.year, 1991)                # 자리 나이는 가장 이른 날짜로
+
+        self.assertEqual(merge_duplicates(), (0, 0))                 # 다시 돌려도 그대로
+
+    def test_list_shows_one_and_old_link_redirects(self):
+        from restaurants.dedupe import merge_duplicates
+        merge_duplicates()
+        res = self.client.get(reverse("restaurants:list"))
+        names = [r.name for r in res.context["restaurants"]]
+        self.assertEqual(names.count("버거옥"), 2)  # 같은 자리 중복 1개 숨김, 330m 떨어진 지점은 별개
+        res = self.client.get(reverse("restaurants:detail", args=[self.etc.pk]), {"lunch": "60"})
+        self.assertEqual(res.status_code, 302)
+        self.assertEqual(res["Location"], reverse("restaurants:detail", args=[self.real.pk]) + "?lunch=60")

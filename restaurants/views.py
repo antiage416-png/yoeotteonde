@@ -249,6 +249,9 @@ def restaurant_list(request):
 
 def restaurant_detail(request, pk, form=None):
     restaurant = get_object_or_404(with_review_stats(Restaurant.objects.all()), pk=pk)
+    if restaurant.duplicate_of_id:
+        # 중복으로 숨긴 식당이면 대표 식당 페이지로 (예전 링크·찜 대비)
+        return redirect(detail_url(restaurant.duplicate_of_id, request.GET.urlencode()))
     reviews = restaurant.reviews.select_related("user").prefetch_related("tags")
     score = bayesian_score(restaurant.rating_sum or 0, restaurant.review_count, global_mean())
 

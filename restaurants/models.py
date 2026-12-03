@@ -29,6 +29,10 @@ class Restaurant(models.Model):
     lat = models.FloatField()  # 위도
     licensed_on = models.DateField("인허가일자", null=True, blank=True)
     is_open = models.BooleanField("영업 중", default=True)  # 다시 수집했을 때 빠진 곳은 False
+    # 같은 가게가 인허가 2건으로 중복 등록된 경우, 대표 식당을 가리킴 (중복은 목록에서 숨김)
+    duplicate_of = models.ForeignKey(
+        "self", null=True, blank=True, on_delete=models.SET_NULL, related_name="duplicates"
+    )
 
     # 인증 배지 (import_badges 명령으로 채움)
     is_excellent = models.BooleanField("모범음식점", default=False)
